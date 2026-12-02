@@ -1,0 +1,25 @@
+{
+  "name": "fianchetto",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Fianchetto - a local-first chess analysis board. Stockfish 19 runs in your browser.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@lichess-org/chessground": "10.5.0",
+    "chessops": "0.15.2",
+    "stockfish": "19.0.1"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "^158.0.0",
+    "lighthouse": "^13.6.0",
+    "puppeteer-core": "^26.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

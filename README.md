@@ -1,1 +1,68 @@
-# Chess
+# Fianchetto
+
+Fianchetto is a local-first chess analysis board that runs entirely in your browser. Stockfish 19 (lite) is compiled to WebAssembly and evaluates the position in this tab. There are no accounts and no server; your games never leave your machine, except for the two read-only lookup calls described under [Network calls](#network-calls).
+
+![License](https://img.shields.io/badge/license-GPLv3-blue)
+
+## Features
+
+- Board with legal-move handling, coordinates, sound effects, flip, and keyboard navigation (arrow keys, Home/End, `F` to flip)
+- Stockfish 19 (lite) in a Web Worker: eval bar, eval graph, and up to five lines (MultiPV) with click-to-play from the line, depth cap, best-move arrow
+- Move tree with variations, comments, and NAGs (`!`, `?`, `!!`, `??`, `!?`, `?!`), PGN import/export (variations included), FEN import/export
+- Move input in SAN or UCI (`Nf3`, `exd5`, `O-O`, `g1f3`)
+- Opening explorer (Lichess master database, Lichess games with rating/speed filters, or a player's history) with opening name detection
+- 7-piece tablebase verdicts via the Lichess Syzygy service
+- Position editor with palette, castling rights, legality check, and one-click analysis
+- Blindfold mode: hides the pieces and blurs the engine's suggested continuations; the move list stays readable
+- Sound effects (move, capture, end) with localStorage-persisted preferences
+- Simplified "Review my game" pass: runs Stockfish at fixed depth over the main line, flags inaccuracies, mistakes and blunders, and estimates accuracy per side
+
+## Quick start
+
+```sh
+npm install
+npm run dev        # dev server on 0.0.0.0:5173
+npm run build      # production build into dist/
+npm run preview    # serve the production build on 0.0.0.0:5173
+```
+
+## Verification
+
+```sh
+npx tsx scripts/logic-check.ts    # rules/PGN/eval unit checks (no browser)
+node scripts/smoke.mjs             # end-to-end check in headless Chromium
+```
+
+`scripts/smoke.mjs` boots the production build in headless Chromium (`@sparticuz/chromium` + `puppeteer-core`) and exercises the board, engine, PGN import, SAN input, blindfold, review pass, and the editor. `scripts/smoke-explorer.mjs` does the same for the explorer and tablebase paths with the Lichess endpoints stubbed at the browser boundary. `scripts/smoke-review.mjs` verifies the review pass attaches badges to a blunder. Note that direct access to explorer.lichess.ovh / tablebase.lichess.ovh may be blocked in sandboxed environments; the app degrades to an error state with a retry button, and those paths are covered via the stubbed tests.
+
+Latest Lighthouse run (production build, accessibility and best-practices categories):
+
+- Accessibility: 100
+- Best practices: 96 (the only failing audit is `errors-in-console`, caused by the blocked network path to explorer.lichess.ovh in the offline sandbox; the app surfaces an error state + retry instead of crashing)
+
+## Network calls
+
+Fianchetto makes exactly two kinds of outbound requests, both read-only, both carrying only the current position FEN:
+
+- `https://explorer.lichess.ovh/*` (masters / lichess / player explorer)
+- `https://tablebase.lichess.ovh/standard`
+
+Everything else, including all engine analysis, runs on-device. With no network, the engine, graph, PGN tools, editor, blindfold, and review pass all work; the explorer and tablebase panels show an explanatory error state with a retry button.
+
+## Honest limitations
+
+- **Review my game is simplified.** It re-runs Stockfish at fixed depth (11) over the main line and derives per-move accuracy from winning-chance swings. It is in the spirit of lichess's accuracy pass, not their model, and will not reproduce their numbers.
+- **No persistence of games.** Preferences (theme, coordinates, sound, blindfold, orientation, engine settings) persist in localStorage; game trees do not.
+- **No accounts, no collaboration, no database.** Fianchetto is an analysis board, not a chess server, and is not affiliated with Lichess.
+- **Engine strength** is Stockfish 19 lite (single-threaded WASM): strong, but not identical to a full Lichess instance.
+- **Rating/speed filters** in the explorer are passed to Lichess as documented; Lichess's own indexing quirks apply.
+- **The .vercel.app domain** (if deployed) is assigned at project creation time and is not user-choosable beyond the name prefix; it may end up suffixed if taken.
+- **Design direction is assistant-chosen, not user-specified.** "Fianchetto" as a visual identity (warm ink and bone with brass, Georgia wordmark, three-panel layout) was chosen by the assistant; see DESIGN.md. It is consistent and functional, not a user-sanctioned art direction.
+
+## Licenses
+
+Engine: Stockfish (GPLv3). Board: chessground (GPL-3.0). Rules/PGN: chessops (GPL-3.0). Piece set: cburnett (CC BY-SA). Opening/tablebase data: Lichess APIs. Fianchetto itself is GPLv3.
+
+## Design
+
+See [DESIGN.md](DESIGN.md) for the visual direction. Note that this direction is assistant-chosen, not user-backed.

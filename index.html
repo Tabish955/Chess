@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Fianchetto is a local-first chess analysis board. Stockfish 19 evaluates the position in your browser: best move, top lines, eval bar, eval graph, opening explorer and 7-piece tablebase."
+    />
+    <meta name="color-scheme" content="dark light" />
+    <title>Fianchetto · Chess analysis board</title>
+    <script>
+      try {
+        var saved = JSON.parse(localStorage.getItem('fianchetto:theme') || 'null');
+        if (saved === 'light' || saved === 'dark') document.documentElement.dataset.theme = saved;
+      } catch (e) {
+        /* storage unavailable; keep default dark */
+      }
+    </script>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23171512'/%3E%3Cpath d='M18 46 L46 18' stroke='%23d5a94e' stroke-width='3'/%3E%3Ctext x='24' y='45' font-family='Georgia, serif' font-size='34' fill='%23ece7d9'%3EF%3C/text%3E%3Ccircle cx='45' cy='44' r='4' fill='%23d5a94e'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="wordmark" href="./" aria-label="Fianchetto home">Fianchetto<span class="dot">.</span></a>
+      <p class="tagline">Analysis board</p>
+      <div class="topbar-actions">
+        <div class="segmented" role="group" aria-label="Color theme">
+          <button type="button" id="theme-dark" aria-pressed="true">Dark</button>
+          <button type="button" id="theme-light" aria-pressed="false">Light</button>
+        </div>
+        <button type="button" class="btn btn-ghost" id="about-open">About</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel moves-panel" aria-label="Game moves">
+        <div class="panel-head">
+          <h2>Moves</h2>
+          <span class="result-badge" id="result-badge" hidden></span>
+        </div>
+        <canvas id="eval-graph" class="eval-graph" height="84" role="img" aria-label="Evaluation graph of the current game"></canvas>
+        <p class="graph-empty" id="graph-empty">Evaluation appears here as Stockfish works through the game.</p>
+        <div class="movelist" id="movelist" role="group" aria-label="Game moves"></div>
+        <div class="review-row">
+          <button type="button" class="btn btn-review" id="review-game" title="Run Stockfish at fixed depth over your game and flag inaccuracies, mistakes and blunders, a simplified local model, not lichess's exact review">Review my game</button>
+          <button type="button" class="btn btn-ghost btn-cancel" id="review-cancel" hidden>Cancel</button>
+          <span class="review-status" id="review-status" role="status" aria-live="polite"></span>
+        </div>
+        <p class="review-summary" id="review-summary" hidden></p>
+        <form class="san-form" id="san-form" autocomplete="off">
+          <label class="visually-hidden" for="san-input">Enter a move in SAN (Nf3) or UCI (g1f3) notation</label>
+          <input id="san-input" type="text" placeholder="Move: Nf3, exd5, O-O, or g1f3…" spellcheck="false" aria-label="Enter a move in SAN or UCI notation" />
+          <button type="submit" class="btn">Play</button>
+        </form>
+        <p class="field-hint" id="san-hint" role="alert" hidden>Couldn’t read that move. Try SAN like <b>Nf3</b>, <b>exd5</b>, <b>O-O</b>, or UCI like <b>g1f3</b>.</p>
+      </section>
+
+      <section class="board-panel" aria-label="Chess board">
+        <div class="board-row">
+          <div class="evalbar" id="evalbar" aria-hidden="true">
+            <div class="evalbar-black" id="evalbar-black"></div>
+            <div class="evalbar-fill" id="evalbar-fill"></div>
+            <span class="evalbar-score" id="evalbar-score">0.00</span>
+          </div>
+          <div class="board-frame">
+            <div id="board" class="board"></div>
+            <div class="promotion" id="promotion" role="dialog" aria-modal="true" aria-label="Choose promotion piece" hidden></div>
+          </div>
+        </div>
+
+        <div class="captured-line" aria-live="polite">
+          <span class="captured captured-white" id="captured-white" title="Pieces Black has lost"></span>
+          <span class="captured captured-black" id="captured-black" title="Pieces White has lost"></span>
+          <span class="material-diff" id="material-diff"></span>
+        </div>
+
+        <div class="nav-row" role="group" aria-label="Navigate moves">
+          <button type="button" class="btn btn-icon" id="nav-start" aria-label="Go to start position">«</button>
+          <button type="button" class="btn btn-icon" id="nav-back" aria-label="Previous move">‹</button>
+          <button type="button" class="btn btn-icon" id="nav-forward" aria-label="Next move">›</button>
+          <button type="button" class="btn btn-icon" id="nav-end" aria-label="Go to last position">»</button>
+          <button type="button" class="btn btn-ghost flip-btn" id="flip-board">Flip board</button>
+        </div>
+
+        <div class="tool-row" role="group" aria-label="Position and game tools">
+          <button type="button" class="btn" id="import-pgn">Paste PGN…</button>
+          <button type="button" class="btn" id="copy-pgn">Copy PGN</button>
+          <button type="button" class="btn" id="download-pgn">Save .pgn</button>
+          <button type="button" class="btn" id="copy-fen">Copy FEN</button>
+          <button type="button" class="btn" id="load-fen">FEN…</button>
+        </div>
+      </section>
+
+      <section class="panel tools-panel" aria-label="Analysis tools">
+        <div class="tabs" role="tablist" aria-label="Analysis tool tabs">
+          <button type="button" role="tab" id="tab-engine" aria-controls="panel-engine" aria-selected="true">Engine</button>
+          <button type="button" role="tab" id="tab-explorer" aria-controls="panel-explorer" aria-selected="false" tabindex="-1">Explorer</button>
+          <button type="button" role="tab" id="tab-editor" aria-controls="panel-editor" aria-selected="false" tabindex="-1">Editor</button>
+        </div>
+
+        <div class="tab-panel" id="panel-engine" role="tabpanel" aria-labelledby="tab-engine">
+          <div class="engine-head">
+            <div>
+              <h2>Stockfish 19</h2>
+              <p class="engine-sub">lite · runs in this tab · <span id="engine-depth">depth –</span></p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="engine-toggle" checked />
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-label">Engine</span>
+            </label>
+          </div>
+          <div class="engine-options">
+            <label class="field">
+              <span>Lines</span>
+              <select id="multipv">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3" selected>3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Depth cap</span>
+              <select id="depth-cap">
+                <option value="12">12</option>
+                <option value="16">16</option>
+                <option value="20">20</option>
+                <option value="0" selected>Unlimited</option>
+              </select>
+            </label>
+            <label class="field check">
+              <input type="checkbox" id="best-arrow" checked />
+              <span>Best move arrow</span>
+            </label>
+            <label class="field check">
+              <input type="checkbox" id="coordinates" checked />
+              <span>Coordinates</span>
+            </label>
+            <label class="field check">
+              <input type="checkbox" id="sound" checked />
+              <span>Sound</span>
+            </label>
+            <label class="field check">
+              <input type="checkbox" id="blindfold" />
+              <span title="Hide the pieces and the engine's suggested continuations. The move list stays readable.">Blindfold</span>
+            </label>
+          </div>
+          <ol class="engine-lines" id="engine-lines"></ol>
+          <p class="engine-empty" id="engine-empty" hidden>Engine is off. Turn it on to see Stockfish's top moves.</p>
+          <p class="engine-idle" id="engine-idle">Stockfish is starting…</p>
+        </div>
+
+        <div class="tab-panel" id="panel-explorer" role="tabpanel" aria-labelledby="tab-explorer" hidden>
+          <div class="explorer-source" role="group" aria-label="Opening data source">
+            <button type="button" class="seg-btn is-active" data-source="masters" aria-pressed="true">Masters</button>
+            <button type="button" class="seg-btn" data-source="lichess" aria-pressed="false">Lichess</button>
+            <button type="button" class="seg-btn" data-source="player" aria-pressed="false">Player</button>
+          </div>
+
+          <div class="explorer-filters" id="explorer-filters-lichess" hidden>
+            <div class="chip-row" id="rating-chips" aria-label="Rating filter"></div>
+            <div class="chip-row" id="speed-chips" aria-label="Speed filter"></div>
+          </div>
+          <div class="explorer-filters" id="explorer-filters-player" hidden>
+            <label class="field grow">
+              <span>Lichess username</span>
+              <input type="text" id="player-name" placeholder="e.g. DrNykterstein" autocomplete="off" spellcheck="false" />
+            </label>
+            <label class="field">
+              <span>Color</span>
+              <select id="player-color">
+                <option value="white">White</option>
+                <option value="black">Black</option>
+                <option value="both" selected>Both</option>
+              </select>
+            </label>
+            <button type="button" class="btn" id="player-apply">Query</button>
+          </div>
+
+          <div class="tablebase" id="tablebase" hidden>
+            <h3>Syzygy tablebase</h3>
+            <p class="tablebase-line"><span class="verdict" id="tb-verdict"></span> <span id="tb-dtz"></span></p>
+            <p class="tablebase-moves" id="tb-moves"></p>
+          </div>
+
+          <p class="opening-name" id="opening-name"></p>
+          <table class="explorer-table" id="explorer-table">
+            <thead>
+              <tr><th scope="col">Move</th><th scope="col">White · Draw · Black</th><th scope="col" class="num">Games</th></tr>
+            </thead>
+            <tbody id="explorer-body"></tbody>
+          </table>
+          <p class="explorer-status" id="explorer-status">Loading games…</p>
+        </div>
+
+        <div class="tab-panel" id="panel-editor" role="tabpanel" aria-labelledby="tab-editor" hidden>
+          <p class="editor-hint">Build any position, then hand it to the engine. Click a palette piece, then click a square. Click a placed piece to move it, or pick the eraser and click to remove it.</p>
+          <div class="palette" id="palette"></div>
+          <div class="editor-row">
+            <button type="button" class="btn" id="editor-startpos">Start position</button>
+            <button type="button" class="btn" id="editor-clear">Clear board</button>
+            <label class="field">
+              <span>To move</span>
+              <select id="editor-turn">
+                <option value="w">White</option>
+                <option value="b">Black</option>
+              </select>
+            </label>
+          </div>
+          <fieldset class="castling-set">
+            <legend>Castling rights</legend>
+            <label><input type="checkbox" value="K" checked /> White kingside</label>
+            <label><input type="checkbox" value="Q" checked /> White queenside</label>
+            <label><input type="checkbox" value="k" checked /> Black kingside</label>
+            <label><input type="checkbox" value="q" checked /> Black queenside</label>
+          </fieldset>
+          <p class="editor-error" id="editor-error" role="alert" hidden></p>
+          <button type="button" class="btn btn-primary" id="editor-analyze">Analyze this position</button>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>Fianchetto runs Stockfish 19 (lite) locally in your browser. Opening and tablebase lookups query lichess.org; positions are sent there only while you visit this page.</p>
+      <p class="shortcuts">← → moves · Home/End ends · F flips the board</p>
+      <p class="licenses">Engine: Stockfish (GPLv3) · Board: chessground · Pieces: cburnett (CC BY-SA) · Not affiliated with Lichess</p>
+    </footer>
+
+    <div class="modal-backdrop" id="modal-backdrop" hidden>
+      <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal-head">
+          <h2 id="modal-title">Fianchetto</h2>
+          <button type="button" class="btn btn-ghost" id="modal-close" aria-label="Close dialog">Close</button>
+        </div>
+        <div class="modal-body" id="modal-body"></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
