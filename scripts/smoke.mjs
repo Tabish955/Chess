@@ -20,7 +20,7 @@ mkdirSync(SHOT_DIR, { recursive: true });
 const results = [];
 const ok = (name, cond, detail = '') => {
   results.push({ name, ok: !!cond, detail });
-  console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${cond ? '' : ` — ${detail}`}`);
+  console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${cond ? '' : ` - ${detail}`}`);
 };
 
 chromium.setGraphicsMode = true;

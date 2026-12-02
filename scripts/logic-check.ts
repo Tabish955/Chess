@@ -10,7 +10,7 @@ function check(name: string, condition: boolean, detail?: string): void {
     console.log(`PASS ${name}`);
   } else {
     failures += 1;
-    console.log(`FAIL ${name}${detail ? ` — ${detail}` : ''}`);
+    console.log(`FAIL ${name}${detail ? ` - ${detail}` : ''}`);
   }
 }
 
