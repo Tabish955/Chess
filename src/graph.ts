@@ -58,7 +58,7 @@ export class EvalGraph {
       canvas.height = height;
     }
     const styles = getComputedStyle(document.documentElement);
-    const line = styles.getPropertyValue('--graph-line').trim() || '#d5a94e';
+    const line = styles.getPropertyValue('--graph-line').trim() || '#81b64c';
     const fill = styles.getPropertyValue('--graph-fill').trim() || 'rgba(213,169,78,0.14)';
     const base = styles.getPropertyValue('--graph-base').trim() || '#37332a';
 

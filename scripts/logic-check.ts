@@ -109,5 +109,49 @@ check('tablebase ineligible start', !tablebaseEligible(STARTING_FEN));
 game.reset();
 check('reset clears', game.mainline().length === 0 && game.activeNode().parent === null);
 
-console.log(failures === 0 ? '\nALL TESTS PASS' : `\n${failures} FAILURES`);
+
+/* ---------- Local opening book ---------- */
+import { Chess } from 'chessops';
+import { parseFen } from 'chessops/fen';
+import { parseUci } from 'chessops';
+import { openingForMoves, OPENING_LINES, OPENING_BOOK_SIZE } from '../src/openings';
+import { STARTING_FEN } from '../src/fen';
+
+{
+  let allLegal = true;
+  let longestSeen = 0;
+  for (const line of OPENING_LINES) {
+    longestSeen = Math.max(longestSeen, line.length);
+    const setup = parseFen(STARTING_FEN);
+    if (setup.isErr) { allLegal = false; break; }
+    const pos = Chess.fromSetup(setup.value);
+    if (pos.isErr) { allLegal = false; break; }
+    for (const uci of line) {
+      const move = parseUci(uci);
+      if (!move || !pos.value.isLegal(move)) {
+        console.log(`ILLEGAL BOOK LINE: ${line.join(' ')} (failing at ${uci})`);
+        allLegal = false;
+        break;
+      }
+      pos.value.play(move);
+    }
+    if (!allLegal) break;
+  }
+  check('every opening book line is legal chess', allLegal);
+  check('opening book has reasonable coverage', OPENING_BOOK_SIZE >= 60, `size=${OPENING_BOOK_SIZE}`);
+  check('opening book reaches specific lines', longestSeen >= 8, `longest=${longestSeen}`);
+
+  const join = (moves: string[]) => moves.join(' ');
+  check('sicilian detected', openingForMoves(['e2e4', 'c7c5'])?.name.includes('Sicilian') ?? false);
+  check('najdorf wins over plain sicilian', openingForMoves(['e2e4', 'c7c5', 'g1f3', 'd7d6', 'd2d4', 'c5d4', 'f3d4', 'g8f6', 'b1c3', 'a7a6'])?.name.includes('Najdorf') ?? false);
+  check('italian detected', (openingForMoves(['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4'])?.name ?? '').includes('Italian'));
+  check('ruy lopez detected', (openingForMoves(['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5'])?.name ?? '').includes('Ruy Lopez'));
+  check('qgd detected', (openingForMoves(['d2d4', 'd7d5', 'c2c4', 'e7e6'])?.name ?? '').includes("Queen's Gambit Declined"));
+  check('catalan detected', (openingForMoves(['d2d4', 'g8f6', 'c2c4', 'e7e6', 'g2g3'])?.name ?? '').includes('Catalan'));
+  check('empty line has no match', openingForMoves([]) === null);
+  check('unknown line has no match', openingForMoves(['h2h4']) === null);
+  void join;
+}
+
+console.log(failures === 0 ? "\nALL TESTS PASS" : `\n${failures} FAILURES`);
 process.exit(failures === 0 ? 0 : 1);

@@ -69,6 +69,15 @@ try {
   const evalScore = await page.$eval('#evalbar-score', el => el.textContent ?? '').catch(() => '');
   ok('eval bar reflects score', /%$/.test(evalFill) && evalFill !== '50%', `fill=${evalFill} score=${evalScore}`);
 
+  // Best-move chip and arrow point at the engine's top choice
+  const chipInfo = await page.evaluate(() => ({
+    hidden: document.querySelector('#best-move')?.hidden,
+    san: document.querySelector('#best-move-san')?.textContent ?? '',
+    arrows: document.querySelectorAll('#board svg.cg-shapes line').length,
+  })).catch(() => ({ hidden: true, san: '', arrows: 0 }));
+  ok('best move chip shows the engine move', chipInfo.hidden === false && chipInfo.san.trim().length > 0, JSON.stringify(chipInfo));
+  ok('best-move arrow is drawn', chipInfo.arrows > 0, `arrows=${chipInfo.arrows}`);
+
   // Click the first New Game / move a pawn via clicking squares? Use PGN import flow instead:
   // open import modal, paste a PGN, confirm
   const pgn = '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 *';
@@ -86,6 +95,40 @@ try {
   const movesAll = await page.$eval('#movelist', el => el.textContent ?? '').catch(() => '');
   ok('movelist renders full game', /Bb5/.test(movesAll) && /Nf3/.test(movesAll), movesAll.slice(0, 200));
 
+  // The opening book names the line of the current position
+  await page.keyboard.press('End');
+  await new Promise(r => setTimeout(r, 300));
+  const ruyOpening = await page.$eval('#game-opening-name', el => el.textContent ?? '').catch(() => '');
+  const ruyEco = await page.$eval('#game-opening-eco', el => el.textContent ?? '').catch(() => '');
+  ok('opening names the imported Ruy Lopez', /Ruy Lopez/i.test(ruyOpening), `eco=${ruyEco} name=${ruyOpening}`);
+  await page.click('#nav-start');
+  await new Promise(r => setTimeout(r, 200));
+
+  // Illegal moves are rejected and never reach the board or the tree
+  const boardBox = await page.$eval('#board cg-board', el => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+  const clickSquare = async (name) => {
+    const file = name.charCodeAt(0) - 97;
+    const rank = Number(name[1]) - 1;
+    const s = boardBox.w / 8;
+    await page.mouse.click(boardBox.x + (file + 0.5) * s, boardBox.y + (7 - rank + 0.5) * s);
+    await new Promise(r => setTimeout(r, 250));
+  };
+  const moveCount = () => page.$$eval('#movelist .move-btn', els => els.length).catch(() => 0);
+  const countBefore = await moveCount();
+  await clickSquare('e2');
+  await clickSquare('e5'); // pawn cannot move three squares
+  const countAfterJump = await moveCount();
+  ok('illegal pawn jump is rejected', countAfterJump === countBefore, `before=${countBefore} after=${countAfterJump}`);
+  const whitePawnsLeft = await page.$$eval('#board cg-board piece.white.pawn', els => els.length).catch(() => -1);
+  ok('illegal move leaves all eight white pawns in place', whitePawnsLeft === 8, `pawns=${whitePawnsLeft}`);
+  await clickSquare('e7');
+  await clickSquare('e5'); // black to move is not; and it is white to move anyway
+  const countAfterBlackTry = await moveCount();
+  ok('moving out of turn is rejected', countAfterBlackTry === countBefore, `before=${countBefore} after=${countAfterBlackTry}`);
+
   // SAN input: jump/play via notation from the root position
   await page.click('#nav-start');
   await page.type('#san-input', 'e4');
@@ -93,6 +136,8 @@ try {
   await new Promise(r => setTimeout(r, 300));
   const currentSan = await page.$eval('#movelist [aria-current="true"]', el => el.textContent ?? '').catch(() => '');
   ok('SAN input plays e4', currentSan === 'e4', `current=${currentSan}`);
+  const openingE4 = await page.$eval('#game-opening-name', el => el.textContent ?? '').catch(() => '');
+  ok('opening names King\'s Pawn Opening after e4', /King.s Pawn Opening/i.test(openingE4), openingE4);
   await page.click('#nav-start');
   await page.type('#san-input', 'zz9');
   await page.keyboard.press('Enter');

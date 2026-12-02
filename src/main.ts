@@ -5,6 +5,8 @@ import type { Key } from './board';
 import { analyzePositions, engine, whitePov, winProbability, formatWhiteScore } from './engine';
 import type { CloudResult } from './cloud';
 import { cachedCloudEval, fetchCloudEval, fenKey } from './cloud';
+import { openingForMoves } from './openings';
+import { uciLineToSan } from './pv';
 import type { EngineLine, EngineSnapshot } from './engine';
 import { queryExplorer } from './explorer';
 import type { ExplorerSource, ExplorerData } from './explorer';
@@ -15,7 +17,6 @@ import { captures, STARTING_FEN, turnOf } from './fen';
 import { renderMoveList } from './movelist';
 import type { MoveReview } from './movelist';
 import { EvalGraph } from './graph';
-import { uciLineToSan } from './pv';
 import { showToast, openModal, buildModalBody, copyText } from './modal';
 import { pieceSprite } from './sprite';
 import { Chess, parseSquare, parseUci, makeUci } from 'chessops';
@@ -73,6 +74,7 @@ let cloudLines: { fenKey: string; depth: number; lines: EngineLine[] } | null = 
 let cloudRequestedKey = '';
 let engineTerminal: string | null = null;
 let lastViewedFen = '';
+let bestMoveSan = '';
 
 // ---------- position helpers ----------
 
@@ -182,7 +184,12 @@ function commitMove(uci: string): void {
   const before = game.activeNode();
   const sanHint = game.sanFor(uci);
   const node = game.playUci(uci);
-  if (!node || node === before) return;
+  if (!node || node === before) {
+    // chessground already animated the piece on screen; snap the board back to
+    // the real game position so an illegal move is never shown as made.
+    updateAll();
+    return;
+  }
   const san = sanHint ?? node.san;
   let kind: SoundKind = 'move';
   if (game.isTerminal()) kind = 'end';
@@ -223,9 +230,12 @@ function handleEditorClick(square: Key): void {
 
 function currentBestShapes(): { orig: Key; dest: Key; brush: string }[] {
   if (editorMode || !settings.bestArrow || settings.blindfold || engineTerminal) return [];
-  const move = lastEngineSnapshot?.lines?.[0]?.pv?.[0];
+  if (!lastEngineSnapshot?.fen) return [];
+  // Never draw the arrow on a position the engine has not evaluated yet.
+  if (fenKey(lastEngineSnapshot.fen) !== fenKey(currentFen())) return [];
+  const move = displayLines(lastEngineSnapshot).lines[0]?.pv[0];
   if (!move || move.length < 4) return [];
-  return [{ orig: move.slice(0, 2), dest: move.slice(2, 4), brush: 'brass' }];
+  return [{ orig: move.slice(0, 2), dest: move.slice(2, 4), brush: 'bestmove' }];
 }
 
 function updateAll(): void {
@@ -277,6 +287,8 @@ function updateAll(): void {
   renderMoveList($('#movelist'), active, node => {
     if (!editorMode && game.activeNode() !== node) game.goTo(node);
   }, reviewMap ?? undefined);
+  // The opening follows the active branch up to the current position, like a book.
+  renderOpening(editorMode ? [] : game.pathTo(game.activeNode()).map(n => n.uci));
   renderGraph();
   scheduleExplorerRefresh();
   scheduleTablebaseRefresh();
@@ -303,6 +315,47 @@ function terminalEvalBar(): void {
   }
 }
 
+function renderOpening(mainlineUci: string[]): void {
+  const wrap = $('#game-opening') as HTMLDivElement;
+  const ecoEl = $('#game-opening-eco') as HTMLSpanElement;
+  const nameEl = $('#game-opening-name') as HTMLSpanElement;
+  const match = openingForMoves(mainlineUci);
+  if (!match) {
+    wrap.hidden = true;
+    return;
+  }
+  wrap.hidden = false;
+  ecoEl.textContent = match.eco;
+  nameEl.textContent = match.name;
+}
+
+function renderBestMoveChip(snapshot: EngineSnapshot): void {
+  const chip = $('#best-move') as HTMLDivElement;
+  const sanBtn = $('#best-move-san') as HTMLButtonElement;
+  const scoreEl = $('#best-move-score') as HTMLSpanElement;
+  if (!snapshot.enabled || snapshot.failed || engineTerminal) {
+    chip.hidden = true;
+    bestMoveSan = '';
+    return;
+  }
+  const shown = displayLines(snapshot);
+  const top = shown.lines[0];
+  const san = snapshot.fen && top?.pv[0] ? uciLineToSan(snapshot.fen, [top.pv[0]], 1)[0] ?? '' : '';
+  if (!san || !top || !snapshot.fen) {
+    chip.hidden = true;
+    bestMoveSan = '';
+    return;
+  }
+  chip.hidden = false;
+  if (san !== bestMoveSan) {
+    bestMoveSan = san;
+    sanBtn.textContent = san;
+    const uci = top.pv[0];
+    sanBtn.onclick = () => commitMove(uci);
+  }
+  scoreEl.textContent = formatWhiteScore(top.scoreType, top.score, snapshot.fen);
+}
+
 function renderEngineTerminal(): void {
   const depthEl = $('#engine-depth') as HTMLSpanElement;
   const emptyEl = $('#engine-empty') as HTMLParagraphElement;
@@ -315,6 +368,8 @@ function renderEngineTerminal(): void {
   listEl.innerHTML = '';
   lastPvSignature = '';
   bestArrowKey = '';
+  bestMoveSan = '';
+  ($('#best-move') as HTMLDivElement).hidden = true;
   terminalEvalBar();
 }
 
@@ -564,6 +619,7 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
     idleEl.hidden = true;
     listEl.innerHTML = '';
     lastPvSignature = '';
+    renderBestMoveChip(snapshot);
     return;
   }
 
@@ -574,6 +630,7 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
     idleEl.hidden = true;
     listEl.innerHTML = '';
     lastPvSignature = '';
+    renderBestMoveChip(snapshot);
     return;
   }
   emptyEl.hidden = true;
@@ -586,6 +643,7 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
     listEl.innerHTML = '';
     depthEl.textContent = snapshot.searching ? 'depth …' : 'starting…';
     lastPvSignature = '';
+    renderBestMoveChip(snapshot);
     return;
   }
   idleEl.hidden = true;
@@ -596,6 +654,8 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
       : shown.searching
         ? `depth ${shown.depth} · ${((shown.nps ?? 0) / 1000).toFixed(0)}k n/s`
         : `depth ${shown.depth}`;
+
+  renderBestMoveChip(snapshot);
 
   const signature = shown.source + '|' + shown.lines
     .map(line => `${line.multipv}:${line.scoreType}${line.score}@${line.depth}:${line.pv.join(' ')}`)
@@ -632,8 +692,10 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
 }
 
 function updateBestArrow(snapshot: EngineSnapshot): void {
-  if (!settings.bestArrow || editorMode || engineTerminal) return;
-  const move = displayLines(snapshot).lines[0]?.pv[0] ?? '';
+  if (editorMode) return;
+  const move = settings.bestArrow && !settings.blindfold && !engineTerminal
+    ? displayLines(snapshot).lines[0]?.pv[0] ?? ''
+    : '';
   if (move === bestArrowKey) return;
   bestArrowKey = move;
   board.sync({
@@ -1464,9 +1526,9 @@ function initAbout(): void {
     const body = buildModalBody(`
       <p>Fianchetto is a chess analysis board that runs entirely in your browser. Nothing about your games is uploaded, and there is no account to create.</p>
       <h3>How it works</h3>
-      <p>Stockfish 19 (lite) is compiled to WebAssembly and evaluated locally in this tab. Opening statistics come from the Lichess master database and Lichess games; tablebase verdicts (seven pieces or fewer) come from the Lichess Syzygy service. Those two lookups are the only network calls, and they carry only the current position.</p>
+      <p>Stockfish 19 (lite) is compiled to WebAssembly and evaluated locally in this tab. Opening statistics come from the Lichess master database and Lichess games; tablebase verdicts (seven pieces or fewer) come from the Lichess Syzygy service. When Lichess has a precomputed deep evaluation for your position, it is shown alongside yours (marked "cloud"); otherwise local Stockfish keeps working and you never wait on the network. Those lookups are the only network calls, and they carry only the current position.</p>
       <h3>What is inside</h3>
-      <p>Board navigation with full PGN support including variations and comments, an evaluation bar and graph, up to five engine lines, a best-move arrow, an opening explorer with rating and speed filters, 7-piece tablebase verdicts, a position editor, PGN/FEN import and export, direct move input in SAN or UCI (<span class="mono">Nf3</span>, <span class="mono">exd5</span>, <span class="mono">O-O</span>, <span class="mono">g1f3</span>), a blindfold mode that hides the pieces and blurs the engine's suggested continuations (the move list stays readable), and a simplified game-review pass that flags inaccuracies, mistakes and blunders from a local fixed-depth search. That review is a rough guide in the spirit of lichess's accuracy pass, it is not lichess's model and does not reproduce their numbers. Fianchetto is an analysis board, not a chess server: no accounts, no saved games, no practice opponents.</p>
+      <p>Board navigation with full PGN support including variations and comments, an evaluation bar and graph, up to five engine lines, a best-move arrow, an opening explorer with rating and speed filters, a local opening book that names the line you are playing (works offline), 7-piece tablebase verdicts, a prominent best-move chip next to the engine lines, a position editor, PGN/FEN import and export, direct move input in SAN or UCI (<span class="mono">Nf3</span>, <span class="mono">exd5</span>, <span class="mono">O-O</span>, <span class="mono">g1f3</span>), a blindfold mode that hides the pieces and blurs the engine's suggested continuations (the move list stays readable), and a simplified game-review pass that flags inaccuracies, mistakes and blunders from a local fixed-depth search. That review is a rough guide in the spirit of lichess's accuracy pass, it is not lichess's model and does not reproduce their numbers. Fianchetto is an analysis board, not a chess server: no accounts, no saved games, no practice opponents.</p>
       <h3>Keyboard</h3>
       <p><span class="mono">←</span> previous move · <span class="mono">→</span> next move · <span class="mono">Home</span>/<span class="mono">End</span> first/last · <span class="mono">F</span> flip board</p>
       <h3>Licenses</h3>

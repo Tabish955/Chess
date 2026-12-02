@@ -44,11 +44,15 @@ export class BoardView {
       animation: { enabled: !reducedMotion(), duration: 180 },
       movable: {
         color: 'both',
+        // chessground defaults movable.free to true, which lets the user move
+        // any piece anywhere; dests alone do not restrict that without free:false.
+        free: false,
         dests: new Map(),
         events: {
           after: (orig, dest) => this.callbacks.onUserMove(orig, dest),
         },
       },
+      premovable: { enabled: false },
       draggable: { enabled: true },
       selectable: { enabled: true },
       drawable: {
@@ -60,7 +64,7 @@ export class BoardView {
           red: { key: 'red', color: '#b0503c', opacity: 0.75, lineWidth: 9 },
           blue: { key: 'blue', color: '#4a6fa5', opacity: 0.75, lineWidth: 9 },
           yellow: { key: 'yellow', color: '#c8b04a', opacity: 0.75, lineWidth: 9 },
-          brass: { key: 'brass', color: '#d5a94e', opacity: 0.9, lineWidth: 10 },
+          bestmove: { key: 'bestmove', color: '#81b64c', opacity: 0.95, lineWidth: 11 },
         },
       },
       events: {
@@ -87,15 +91,18 @@ export class BoardView {
         showDests: false,
         events: { after: () => undefined },
       };
+      config.premovable = { enabled: false };
       config.draggable = { enabled: false };
       config.drawable = { enabled: false, visible: false, autoShapes: [] };
     } else {
       config.movable = {
         color: 'both',
+        free: false,
         dests: state.position ? chessgroundDests(state.position) : new Map(),
         showDests: true,
         events: { after: (orig: Key, dest: Key) => this.callbacks.onUserMove(orig, dest) },
       };
+      config.premovable = { enabled: false };
       config.draggable = { enabled: true };
       config.drawable = { enabled: true, visible: true, autoShapes: state.shapes };
     }
