@@ -2166,3 +2166,199 @@ body.broadcasts-open {
   font-weight: 800;
   letter-spacing: 0.05em;
 }
+
+/* --- Broadcast round: board grid polish (eval gauge, filter, meta strip) --- */
+.round-filter-row {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 10px 0 2px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-soft);
+}
+
+.seg-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 5px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: background 140ms, color 140ms;
+}
+
+.seg-btn:hover {
+  color: var(--text);
+}
+
+.seg-btn.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.seg-btn span {
+  opacity: 0.75;
+  margin-left: 4px;
+}
+
+.mini-board-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mini-board-row .mini-board {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mini-eval {
+  flex: 0 0 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  background: #2b2926;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.mini-eval-side {
+  display: block;
+  width: 100%;
+  transition: height 450ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.mini-eval-black {
+  background: #33302c;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.45);
+}
+
+.mini-eval-white {
+  background: #ece9e2;
+}
+
+.mini-eval.is-unknown .mini-eval-side {
+  opacity: 0.28;
+  transition: none;
+}
+
+.mini-eval.black-better .mini-eval-black {
+  background: #46413b;
+}
+
+.eco-chip {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--line-soft);
+}
+
+.mini-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 2px;
+  font-size: 10.5px;
+  color: var(--faint);
+  border-top: 1px solid var(--line-soft);
+  padding-top: 6px;
+}
+
+.mini-last {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.mini-open {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+}
+
+.mini-spacer {
+  flex: 1 1 auto;
+}
+
+.mini-think {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.mini-eval-text {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  min-width: 40px;
+  text-align: right;
+}
+
+.mini-eval-text.positive {
+  color: var(--accent-strong);
+}
+
+.mini-eval-text.negative {
+  color: #e07856;
+}
+
+.player-line.is-turn .player-clock {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-eval-side {
+    transition: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .round-filter-row {
+    width: 100%;
+  }
+  .seg-btn {
+    flex: 1;
+    text-align: center;
+  }
+}
+
+.game-card-foot .btn-small {
+  white-space: nowrap;
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.game-card-foot {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.game-result {
+  white-space: nowrap;
+}
+
+.eco-chip {
+  margin-left: auto;
+}

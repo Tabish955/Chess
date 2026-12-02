@@ -95,6 +95,7 @@ interface LiveBoardGame {
   finished: boolean;
   check: boolean;
   clockBase: { whiteMs: number | null; blackMs: number | null; active: 'w' | 'b'; updatedAt: number } | null;
+  thinkTime?: number;
 }
 
 interface FollowState {
@@ -235,6 +236,67 @@ function clockToMs(value?: number): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value * 10) : null;
 }
 
+interface PgnGameInfo {
+  eco?: string;
+  opening?: string;
+  evalCp?: number;
+  evalText?: string;
+  lastSan?: string;
+  moveCount?: number;
+}
+
+function scoreWinPercent(cp: number): number {
+  const probability = 1 / (1 + Math.exp(-0.00368208 * cp));
+  return Math.min(98, Math.max(2, probability * 100));
+}
+
+function formatThinkTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rem = Math.floor(seconds % 60);
+  return `${minutes}m ${String(rem).padStart(2, '0')}s`;
+}
+
+function evalTokenToInfo(token: string): { evalCp: number; evalText: string } | null {
+  const mate = token.match(/^#(-?\d+)$/);
+  if (mate) {
+    const n = Number.parseInt(mate[1], 10);
+    const sign = n >= 0 ? 1 : -1;
+    return { evalCp: sign * 100000, evalText: `M${Math.abs(n)}` };
+  }
+  const value = Number.parseFloat(token);
+  if (!Number.isFinite(value)) return null;
+  return { evalCp: Math.round(value * 100), evalText: `${value > 0 ? '+' : ''}${value.toFixed(2)}` };
+}
+
+function parseBroadcastPgnInfo(text: string, games: LiveBoardGame[]): Map<string, PgnGameInfo> {
+  const info = new Map<string, PgnGameInfo>();
+  for (const section of splitBroadcastPgn(text)) {
+    const id = pgnSectionGameId(section);
+    const game = games.find(candidate => (id && candidate.id === id) || pgnSectionMatches(section, candidate));
+    if (!game) continue;
+    const eco = pgnHeader(section, 'ECO') || undefined;
+    const opening = pgnHeader(section, 'Opening') || undefined;
+    const evals = [...section.matchAll(/\[%eval\s+([^\]\s]+)\]/g)]
+      .map(match => evalTokenToInfo(match[1]))
+      .filter((entry): entry is { evalCp: number; evalText: string } => entry !== null);
+    const lastEval = evals.length ? evals[evals.length - 1] : undefined;
+    const movetext = section.split(/\r?\n\r?\n/).slice(1).join('\n');
+    const stripped = movetext.replace(/\{[^}]*\}/g, ' ').replace(/\$\d+/g, ' ').replace(/\([^)]*\)/g, ' ');
+    const tokens = stripped.split(/\s+/).filter(token => token && !/^\d+\.+$/.test(token) && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(token));
+    info.set(game.id, {
+      eco,
+      opening,
+      evalCp: lastEval?.evalCp,
+      evalText: lastEval?.evalText,
+      lastSan: tokens.length ? tokens[tokens.length - 1] : undefined,
+      moveCount: tokens.length ? Math.ceil(tokens.length / 2) : undefined,
+    });
+  }
+  return info;
+}
+
 function parseLastMove(value?: string): [string, string] | null {
   if (!value || value.length < 4) return null;
   const from = value.slice(0, 2);
@@ -286,6 +348,7 @@ function normalizeMetaGames(data: RoundMetaResponse): LiveBoardGame[] {
         active: turnInfo.turn,
         updatedAt,
       },
+      thinkTime: typeof meta.thinkTime === 'number' ? meta.thinkTime : undefined,
     };
   });
 }
@@ -365,6 +428,9 @@ class BroadcastsArena {
   private currentRound: BroadcastRoundInfo | null = null;
   private games: LiveBoardGame[] = [];
   private filter: 'all' | BroadcastPhase = 'all';
+  private roundFilter: 'all' | 'live' | 'finished' = 'all';
+  private pgnInfo = new Map<string, PgnGameInfo>();
+  private pgnInfoFetchedAt = 0;
   private query = '';
   private follow: FollowState | null = null;
   private lastFollowNoticeAt = 0;
@@ -407,6 +473,18 @@ class BroadcastsArena {
           sibling.setAttribute('aria-pressed', String(active));
         }
         this.renderEventList();
+      });
+    }
+    for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-round-filter]'))) {
+      button.addEventListener('click', () => {
+        const next = (button.dataset.roundFilter ?? 'all') as typeof this.roundFilter;
+        this.roundFilter = next === 'live' || next === 'finished' ? next : 'all';
+        for (const sibling of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-round-filter]'))) {
+          const active = sibling === button;
+          sibling.classList.toggle('is-active', active);
+          sibling.setAttribute('aria-pressed', String(active));
+        }
+        this.renderGames();
       });
     }
     $('#games-grid').addEventListener('click', event => {
@@ -617,6 +695,9 @@ class BroadcastsArena {
     this.showScreen();
     this.showRoundShell();
     this.currentRoundId = roundId;
+    this.roundFilter = 'all';
+    this.pgnInfo = new Map();
+    this.pgnInfoFetchedAt = 0;
     this.games = [];
     $('#broadcasts-title').textContent = 'Broadcast round';
     $('#broadcasts-subtitle').textContent = 'Live clocks, boards and one-click analysis.';
@@ -628,6 +709,7 @@ class BroadcastsArena {
     $('#round-status').textContent = 'Loading boards and clocks…';
     $('#games-grid').innerHTML = Array.from({ length: 8 }, () => '<div class="game-card skeleton"><div class="skeleton-board"></div><div class="skeleton-line w80"></div><div class="skeleton-line w60"></div></div>').join('');
     void this.refreshRound(true);
+    void this.maybeRefreshPgnInfo(true);
     this.updatePolling();
   }
 
@@ -650,6 +732,7 @@ class BroadcastsArena {
       this.renderRoundHeader();
       this.renderGames();
       status.textContent = this.games.length ? `${this.games.length} boards · updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'No games are published for this round yet.';
+      void this.maybeRefreshPgnInfo(false);
       await this.maybeFollow();
       this.updatePolling();
     } catch (error) {
@@ -684,26 +767,76 @@ class BroadcastsArena {
     ($('#round-load-first') as HTMLButtonElement).disabled = this.games.length === 0;
   }
 
+  private filteredRoundGames(): LiveBoardGame[] {
+    if (this.roundFilter === 'live') return this.games.filter(game => !game.finished);
+    if (this.roundFilter === 'finished') return this.games.filter(game => game.finished);
+    return this.games;
+  }
+
+  private syncRoundFilterCounts(): void {
+    const live = this.games.filter(game => !game.finished).length;
+    const finished = this.games.length - live;
+    const allEl = document.getElementById('round-filter-all');
+    const liveEl = document.getElementById('round-filter-live');
+    const finishedEl = document.getElementById('round-filter-finished');
+    if (allEl) allEl.textContent = String(this.games.length);
+    if (liveEl) liveEl.textContent = String(live);
+    if (finishedEl) finishedEl.textContent = String(finished);
+  }
+
   private renderGames(): void {
     const grid = $('#games-grid');
+    this.syncRoundFilterCounts();
     if (!this.games.length) {
       grid.innerHTML = '<div class="broadcasts-empty"><h3>No boards yet</h3><p>This round has no published games. When the arbiter or feed publishes them, they will appear here automatically.</p></div>';
       return;
     }
-    grid.innerHTML = this.games.map(game => this.gameCardHtml(game)).join('');
+    const visible = this.filteredRoundGames();
+    if (!visible.length) {
+      grid.innerHTML = '<div class="broadcasts-empty"><h3>No boards match</h3><p>Switch the filter to see the other boards in this round.</p></div>';
+      return;
+    }
+    grid.innerHTML = visible.map(game => this.gameCardHtml(game)).join('');
   }
 
   private gameCardHtml(game: LiveBoardGame): string {
     const whiteTurn = game.turn === 'w' && !game.finished;
     const blackTurn = game.turn === 'b' && !game.finished;
     const result = game.finished ? game.status : '';
-    const moveLabel = game.finished ? result : `Move ${game.fullmove} · ${game.turn === 'w' ? 'White' : 'Black'} to move`;
+    const info = this.pgnInfo.get(game.id);
+    const moveCount = info?.moveCount ?? game.fullmove;
+    const turnName = game.turn === 'w' ? 'White' : 'Black';
+    const moveLabel = game.finished ? result : `Move ${moveCount} · ${turnName}`;
+    const evalCp = info?.evalCp;
+    const whitePercent = evalCp === undefined ? 50 : scoreWinPercent(evalCp);
+    const evalTitle = evalCp === undefined
+      ? 'No evaluation published in the feed yet'
+      : `Evaluation ${info?.evalText ?? ''} — from White's perspective`;
+    const evalClass = evalCp === undefined ? 'is-unknown' : evalCp >= 0 ? 'white-better' : 'black-better';
+    const evalText = info?.evalText ?? '–';
+    const evalTextClass = evalCp === undefined ? '' : evalCp >= 0 ? 'positive' : 'negative';
+    const lastSan = info?.lastSan ?? (game.lastMove ? game.lastMove.join('') : '—');
+    const openingTitle = info?.opening ? `${info.eco ? `${info.eco} · ` : ''}${info.opening}` : '';
+    const think = !game.finished && typeof game.thinkTime === 'number' ? formatThinkTime(game.thinkTime) : '';
     return `
       <article class="game-card ${game.finished ? 'is-finished' : ''}" data-game-id="${escapeHtml(game.id)}" aria-label="Board ${game.boardNumber}: ${escapeHtml(game.white.name)} versus ${escapeHtml(game.black.name)}">
-        <div class="game-card-head"><span class="board-chip">Board ${game.boardNumber}</span><span class="game-status ${game.finished ? 'finished' : 'live'}">${escapeHtml(moveLabel)}</span>${game.check ? '<span class="check-chip">Check</span>' : ''}</div>
-        <div class="mini-board" role="img" aria-label="Position after move ${Math.max(0, game.fullmove - (game.turn === 'w' ? 1 : 0))}">${this.miniBoardHtml(game)}</div>
-        ${this.playerLineHtml(game, 'w', whiteTurn)}
+        <div class="game-card-head"><span class="board-chip">Board ${game.boardNumber}</span><span class="game-status ${game.finished ? 'finished' : 'live'}" title="${game.finished ? 'Final result' : `${turnName} to move`}">${escapeHtml(moveLabel)}</span>${game.check ? '<span class="check-chip">Check</span>' : ''}${info?.eco ? `<span class="eco-chip" title="${escapeHtml(openingTitle)}">${escapeHtml(info.eco)}</span>` : ''}</div>
         ${this.playerLineHtml(game, 'b', blackTurn)}
+        <div class="mini-board-row">
+          <div class="mini-eval ${evalClass}" role="meter" aria-label="${escapeHtml(evalTitle)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(whitePercent)}" title="${escapeHtml(evalTitle)}">
+            <span class="mini-eval-side mini-eval-black" style="height:${100 - whitePercent}%"></span>
+            <span class="mini-eval-side mini-eval-white" style="height:${whitePercent}%"></span>
+          </div>
+          <div class="mini-board" role="img" aria-label="Position${info?.moveCount ? ` after move ${info.moveCount}` : ''}">${this.miniBoardHtml(game)}</div>
+        </div>
+        ${this.playerLineHtml(game, 'w', whiteTurn)}
+        <div class="mini-meta">
+          <span class="mini-last" title="Last move${openingTitle ? ` · ${escapeHtml(openingTitle)}` : ''}">${escapeHtml(lastSan)}</span>
+          ${openingTitle ? `<span class="mini-open" title="${escapeHtml(openingTitle)}">${escapeHtml(openingTitle)}</span>` : ''}
+          <span class="mini-spacer"></span>
+          ${think ? `<span class="mini-think" title="Time spent on the last move">think ${escapeHtml(think)}</span>` : ''}
+          <span class="mini-eval-text ${evalTextClass}" title="${escapeHtml(evalTitle)}">${escapeHtml(evalText)}</span>
+        </div>
         <div class="game-card-foot"><button type="button" class="btn btn-primary btn-small" data-action="analyse">${game.finished ? 'Analyse game' : 'Watch live'}</button><button type="button" class="btn btn-ghost btn-small" data-action="copy-pgn">Copy PGN</button>${result ? `<span class="game-result">${escapeHtml(result)}</span>` : ''}</div>
       </article>`;
   }
@@ -728,9 +861,10 @@ class BroadcastsArena {
     let html = '';
     for (let displayRank = 0; displayRank < 8; displayRank += 1) {
       const boardRank = 7 - displayRank;
+      const fenRank = 7 - boardRank; // fenSquares() is indexed from rank 8 down to rank 1
       for (let file = 0; file < 8; file += 1) {
         const squareName = `${files[file]}${boardRank + 1}`;
-        const index = boardRank * 8 + file;
+        const index = fenRank * 8 + file;
         const cell = squares[index];
         const isLast = last ? last.includes(squareName) : false;
         const classes = ['mini-square', squareColor(file, boardRank), isLast ? 'is-last' : ''].filter(Boolean).join(' ');
@@ -768,6 +902,21 @@ class BroadcastsArena {
   private isLiveGame(gameId: string): boolean {
     const game = this.games.find(candidate => candidate.id === gameId);
     return !!game && !game.finished;
+  }
+
+  private async maybeRefreshPgnInfo(force: boolean): Promise<void> {
+    const roundId = this.currentRoundId;
+    if (!roundId) return;
+    const now = Date.now();
+    if (!force && now - this.pgnInfoFetchedAt < 30_000) return;
+    this.pgnInfoFetchedAt = now;
+    try {
+      const text = await this.fetchRoundPgn(roundId);
+      this.pgnInfo = parseBroadcastPgnInfo(text, this.games);
+      if (this.currentRoundId === roundId) this.renderGames();
+    } catch (error) {
+      console.warn('broadcast PGN info refresh failed', error);
+    }
   }
 
   private async fetchRoundPgn(roundId: string): Promise<string> {

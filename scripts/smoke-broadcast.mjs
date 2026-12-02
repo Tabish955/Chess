@@ -89,6 +89,7 @@ const roundJson = {
       ],
       lastMove: 'e7e5',
       status: '*',
+      thinkTime: 42,
     },
     {
       id: finishedGameId,
@@ -111,8 +112,10 @@ const pgn = `[Event "Example Invitational 2026"]
 [White "Alpha"]
 [Black "Beta"]
 [Result "*"]
+[ECO "B00"]
+[Opening "King's Pawn Opening"]
 
-1. e4 e5 2. Nf3 Nc6 *
+1. e4 { [%eval 0.3] [%clk 1:30:00] } 1... e5 { [%eval 0.18] [%clk 1:29:40] } 2. Nf3 { [%eval 0.35] [%clk 1:29:30] } 2... Nc6 { [%eval 0.35] [%clk 1:29:00] } *
 
 [Event "Example Invitational 2026"]
 [Site "https://lichess.org/broadcast/example-invitational-2026/round-3/${liveRoundId}/${finishedGameId}"]
@@ -121,8 +124,10 @@ const pgn = `[Event "Example Invitational 2026"]
 [White "Gamma"]
 [Black "Delta"]
 [Result "1-0"]
+[ECO "C50"]
+[Opening "Italian Game"]
 
-1. e4 e5 2. Nf3 Nc6 3. Bb5 Bc5 4. O-O *
+1. e4 { [%eval 0.25] [%clk 2:00:00] } 1... e5 { [%eval 0.25] [%clk 2:00:00] } 2. Nf3 { [%eval 0.3] [%clk 1:59:00] } 2... Nc6 { [%eval 0.28] [%clk 1:59:00] } 3. Bb5 { [%eval 0.4] [%clk 1:58:00] } 3... Bc5 { [%eval 0.3] [%clk 1:58:00] } 4. O-O { [%eval 0.45] [%clk 1:57:00] } 1-0
 `;
 
 const browser = await puppeteer.launch({
@@ -190,6 +195,26 @@ const miniPieces = await page.$$eval('.mini-board .sprite', els => els.length);
 check('mini boards render pieces', miniPieces >= 60, `sprite count=${miniPieces}`);
 const title = await page.$eval('#round-title', el => el.textContent ?? '');
 check('round header shows tournament and round', /Example Invitational/.test(title) && /Round 3/.test(title), title);
+await page.waitForFunction(() => document.querySelectorAll('.eco-chip').length >= 1, { timeout: 5000 }).catch(() => {});
+const ecoChip = await page.$eval('.eco-chip', el => el.textContent ?? '').catch(() => '');
+check('pgn feed populates ECO chip', /B00|C50/.test(ecoChip), ecoChip);
+const evalGauge = await page.$eval('.mini-eval[role="meter"]', el => el.getAttribute('aria-valuenow') ?? '').catch(() => '');
+check('mini eval gauge renders a percentage', /^\d{1,3}$/.test(evalGauge) && Number(evalGauge) > 0 && Number(evalGauge) < 100, String(evalGauge));
+const thinkShown = await page.$$eval('.mini-think', els => els.length);
+check('think time renders on the live board', thinkShown >= 1, `think chips=${thinkShown}`);
+
+// Filter to live boards only, then back to all
+await page.click('[data-round-filter="live"]');
+const liveOnly = await page.$$eval('.game-card', cards => cards.length);
+check('live filter shows only ongoing boards', liveOnly === 1, `games=${liveOnly}`);
+const filterPressed = await page.$eval('[data-round-filter="live"]', el => el.getAttribute('aria-pressed'));
+check('live filter button is pressed', filterPressed === 'true', String(filterPressed));
+await page.click('[data-round-filter="finished"]');
+const finishedOnly = await page.$$eval('.game-card', cards => cards.length);
+check('finished filter shows only completed boards', finishedOnly === 1, `games=${finishedOnly}`);
+await page.click('[data-round-filter="all"]');
+const allCards = await page.$$eval('.game-card', cards => cards.length);
+check('all filter restores every board', allCards === 2, `games=${allCards}`);
 
 // One click loads the game into the analysis board and leaves the arena
 await page.click(`[data-game-id="${liveGameId}"] [data-action="analyse"]`);

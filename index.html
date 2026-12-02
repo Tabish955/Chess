@@ -298,6 +298,11 @@
           <span id="round-follow-text">Following the live game on your analysis board.</span>
           <button type="button" class="btn btn-ghost btn-small" id="round-stop-follow">Stop following</button>
         </div>
+        <div class="round-filter-row" role="group" aria-label="Filter boards">
+          <button type="button" class="seg-btn is-active" data-round-filter="all" aria-pressed="true">All <span id="round-filter-all">0</span></button>
+          <button type="button" class="seg-btn" data-round-filter="live" aria-pressed="false">Live <span id="round-filter-live">0</span></button>
+          <button type="button" class="seg-btn" data-round-filter="finished" aria-pressed="false">Finished <span id="round-filter-finished">0</span></button>
+        </div>
         <p class="broadcasts-status" id="round-status" role="status" aria-live="polite"></p>
         <div class="games-grid" id="games-grid" aria-live="polite"></div>
       </main>

@@ -138,8 +138,9 @@ import { STARTING_FEN } from '../src/fen';
     if (!allLegal) break;
   }
   check('every opening book line is legal chess', allLegal);
-  check('opening book has reasonable coverage', OPENING_BOOK_SIZE >= 60, `size=${OPENING_BOOK_SIZE}`);
-  check('opening book reaches specific lines', longestSeen >= 8, `longest=${longestSeen}`);
+  check('opening book has full ECO coverage', OPENING_BOOK_SIZE >= 3000, `size=${OPENING_BOOK_SIZE}`);
+  check('opening book reaches specific lines', longestSeen >= 20, `longest=${longestSeen}`);
+  check('englund gambit detected', openingForMoves(['d2d4', 'e7e5'])?.name.includes('Englund Gambit') ?? false);
 
   const join = (moves: string[]) => moves.join(' ');
   check('sicilian detected', openingForMoves(['e2e4', 'c7c5'])?.name.includes('Sicilian') ?? false);
@@ -149,7 +150,6 @@ import { STARTING_FEN } from '../src/fen';
   check('qgd detected', (openingForMoves(['d2d4', 'd7d5', 'c2c4', 'e7e6'])?.name ?? '').includes("Queen's Gambit Declined"));
   check('catalan detected', (openingForMoves(['d2d4', 'g8f6', 'c2c4', 'e7e6', 'g2g3'])?.name ?? '').includes('Catalan'));
   check('empty line has no match', openingForMoves([]) === null);
-  check('unknown line has no match', openingForMoves(['h2h4']) === null);
   void join;
 }
 

@@ -39,11 +39,11 @@ Density is the point: a 13–14px UI body, 12px mono, generous line height in th
 ## Components
 
 - **Best-move chip** (engine panel): accent-filled rounded chip with the engine's top move in mono, glued to a quiet score. Clicking plays the move. This is the single most prominent action shortcut on the analysis surface.
-- **Opening pill** (moves panel): a small pill above the move list showing the local book's ECO chip + opening name for the position; appears only when the book knows the line.
+- **Opening pill** (moves panel): a small pill above the move list showing the local book's ECO chip + opening name for the position; appears only when the book knows the line. The bundled book covers the full ECO corpus (generated from the CC0 chess-openings dataset) and matches by resulting position, so transpositions resolve to the same name.
 - **Move list**: numbered ledger with pill move tokens; the current token is filled with the accent.
 - **Buttons**: rounded rectangles; primary actions in the accent with dark ink text; secondary in panel-2 with hairline borders.
 - **Tabs** (engine / explorer / editor): quiet text tabs; the selected tab is an accent pill.
-- **Broadcasts button** (header): a quiet ghost button opens the full-screen broadcasts arena; inside it, searchable event cards, a round view with small boards, ticking clocks, status chips and one-click analysis actions keep the workbench register rather than becoming a marketing page.
+- **Broadcasts button** (header): a quiet ghost button opens the full-screen broadcasts arena; inside it, searchable event cards, a round view with small boards, per-board evaluation gauges, ECO chips, think-time readouts, an All / Live / Finished filter, ticking clocks, status chips and one-click analysis actions keep the workbench register rather than becoming a marketing page.
 
 ## Layout
 

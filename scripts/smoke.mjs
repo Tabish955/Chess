@@ -137,7 +137,17 @@ try {
   const currentSan = await page.$eval('#movelist [aria-current="true"]', el => el.textContent ?? '').catch(() => '');
   ok('SAN input plays e4', currentSan === 'e4', `current=${currentSan}`);
   const openingE4 = await page.$eval('#game-opening-name', el => el.textContent ?? '').catch(() => '');
-  ok('opening names King\'s Pawn Opening after e4', /King.s Pawn Opening/i.test(openingE4), openingE4);
+  ok('opening names the King\'s Pawn after e4', /King.s Pawn/i.test(openingE4), openingE4);
+  await page.click('#nav-start');
+  await page.type('#san-input', 'd4');
+  await page.keyboard.press('Enter');
+  await new Promise(r => setTimeout(r, 200));
+  await page.type('#san-input', 'e5');
+  await page.keyboard.press('Enter');
+  await new Promise(r => setTimeout(r, 300));
+  const englund = await page.$eval('#game-opening-name', el => el.textContent ?? '').catch(() => '');
+  const englundEco = await page.$eval('#game-opening-eco', el => el.textContent ?? '').catch(() => '');
+  ok('opening detects the Englund Gambit after 1.d4 e5', /Englund/i.test(englund), `eco=${englundEco} name=${englund}`);
   await page.click('#nav-start');
   await page.type('#san-input', 'zz9');
   await page.keyboard.press('Enter');
