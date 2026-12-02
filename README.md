@@ -2,21 +2,23 @@
 
 **Live:** [fianchetto-eosin.vercel.app](https://fianchetto-eosin.vercel.app)
 
-Fianchetto is a local-first chess analysis board that runs entirely in your browser. Stockfish 19 (lite) is compiled to WebAssembly and evaluates the position in this tab. There are no accounts and no server; your games never leave your machine, except for the two read-only lookup calls described under [Network calls](#network-calls).
+Fianchetto is a local-first chess analysis board that runs entirely in your browser. Stockfish 19 (lite) is compiled to WebAssembly and evaluates the position in this tab. There are no accounts and no server; your games never leave your machine, except for the read-only lookup calls described under [Network calls](#network-calls).
 
 ![License](https://img.shields.io/badge/license-GPLv3-blue)
 
 ## Features
 
 - Board with legal-move handling, coordinates, sound effects, flip, and keyboard navigation (arrow keys, Home/End, `F` to flip)
-- Stockfish 19 (lite) in a Web Worker: eval bar, eval graph, and up to five lines (MultiPV) with click-to-play from the line, depth cap, best-move arrow
+- Stockfish 19 (lite) in a Web Worker: eval bar, eval graph, and up to five lines (MultiPV) with click-to-play from the line, depth cap, best-move arrow, and an engine-failure message instead of a silent hang
+- Hybrid Lichess cloud eval: when your position is one Lichess has precomputed (marked "cloud" and usually deeper than local), Fianchetto shows it instantly; unknown positions fall back to local Stockfish with no interruption. Toggleable ("Cloud eval")
+- Terminal positions (checkmate, stalemate, dead draws) stop the engine with a game-over message instead of spinning forever
 - Move tree with variations, comments, and NAGs (`!`, `?`, `!!`, `??`, `!?`, `?!`), PGN import/export (variations included), FEN import/export
 - Move input in SAN or UCI (`Nf3`, `exd5`, `O-O`, `g1f3`)
 - Opening explorer (Lichess master database, Lichess games with rating/speed filters, or a player's history) with opening name detection
 - 7-piece tablebase verdicts via the Lichess Syzygy service
 - Position editor with palette, castling rights, legality check, and one-click analysis
 - Blindfold mode: hides the pieces and blurs the engine's suggested continuations; the move list stays readable
-- Sound effects (move, capture, end) with localStorage-persisted preferences
+- Sampled sound effects (move, capture, castle, promote, check, game over) with generated-tone fallback, and localStorage-persisted preferences
 - Simplified "Review my game" pass: runs Stockfish at fixed depth over the main line, flags inaccuracies, mistakes and blunders, and estimates accuracy per side
 
 ## Quick start
@@ -35,7 +37,7 @@ npx tsx scripts/logic-check.ts    # rules/PGN/eval unit checks (no browser)
 node scripts/smoke.mjs             # end-to-end check in headless Chromium
 ```
 
-`scripts/smoke.mjs` boots the production build in headless Chromium (`@sparticuz/chromium` + `puppeteer-core`) and exercises the board, engine, PGN import, SAN input, blindfold, review pass, and the editor. `scripts/smoke-explorer.mjs` does the same for the explorer and tablebase paths with the Lichess endpoints stubbed at the browser boundary. `scripts/smoke-review.mjs` verifies the review pass attaches badges to a blunder. Note that direct access to explorer.lichess.ovh / tablebase.lichess.ovh may be blocked in sandboxed environments; the app degrades to an error state with a retry button, and those paths are covered via the stubbed tests.
+`scripts/smoke.mjs` boots the production build in headless Chromium (`@sparticuz/chromium` + `puppeteer-core`) and exercises the board, engine, PGN import, SAN input, blindfold, review pass, and the editor. `scripts/smoke-explorer.mjs` does the same for the explorer and tablebase paths with the Lichess endpoints stubbed at the browser boundary. `scripts/smoke-cloud.mjs` stubs the cloud-eval endpoint and verifies the hybrid path: a 404 leaves local Stockfish in charge, a hit is shown as "cloud", and the toggle falls back to local. `scripts/smoke-review.mjs` verifies the review pass attaches badges to a blunder. Note that direct access to explorer.lichess.ovh / tablebase.lichess.ovh / lichess.org may be blocked in sandboxed environments; the app degrades to an error state with a retry button (explorer/tablebase) or silently falls back to local Stockfish (cloud eval), and the explorer/tablebase paths are covered via the stubbed tests. Smoke: 15 checks, all passing; unit: all passing.
 
 Latest Lighthouse run (production build, accessibility and best-practices categories):
 
@@ -44,12 +46,13 @@ Latest Lighthouse run (production build, accessibility and best-practices catego
 
 ## Network calls
 
-Fianchetto makes exactly two kinds of outbound requests, both read-only, both carrying only the current position FEN:
+Fianchetto makes exactly three kinds of outbound requests, all read-only, all carrying only the current position FEN:
 
 - `https://explorer.lichess.ovh/*` (masters / lichess / player explorer)
 - `https://tablebase.lichess.ovh/standard`
+- `https://lichess.org/api/cloud-eval?fen=…&multiPv=…` (cloud evaluations for known positions; 404 means "not in the database" and is cached, other failures are not)
 
-Everything else, including all engine analysis, runs on-device. With no network, the engine, graph, PGN tools, editor, blindfold, and review pass all work; the explorer and tablebase panels show an explanatory error state with a retry button.
+Everything else, including all engine analysis, runs on-device. Cloud eval is purely additive: if the request fails, is disabled, or returns no hit, the local Stockfish worker keeps evaluating the position as before and the UI never waits on the network. With no network, the engine, graph, PGN tools, editor, blindfold, and review pass all work; the explorer and tablebase panels show an explanatory error state with a retry button, and the cloud toggle simply never satisfies a lookup.
 
 ## Honest limitations
 
@@ -58,12 +61,13 @@ Everything else, including all engine analysis, runs on-device. With no network,
 - **No accounts, no collaboration, no database.** Fianchetto is an analysis board, not a chess server, and is not affiliated with Lichess.
 - **Engine strength** is Stockfish 19 lite (single-threaded WASM): strong, but not identical to a full Lichess instance.
 - **Rating/speed filters** in the explorer are passed to Lichess as documented; Lichess's own indexing quirks apply.
+- **Cloud eval is best-effort and stub-verified.** The hybrid (cloud fast path, local Stockfish fallback) is verified end-to-end only by construction and by the offline smoke suite; the live `lichess.org/api/cloud-eval` endpoint cannot be reached from the build sandbox, so its behavior in your browser is inferred from Lichess's documented API, not observed.
 - **The .vercel.app domain** (if deployed) is assigned at project creation time and is not user-choosable beyond the name prefix; it may end up suffixed if taken.
 - **Design direction is assistant-chosen, not user-specified.** "Fianchetto" as a visual identity (warm ink and bone with brass, Georgia wordmark, three-panel layout) was chosen by the assistant; see DESIGN.md. It is consistent and functional, not a user-sanctioned art direction.
 
 ## Licenses
 
-Engine: Stockfish (GPLv3). Board: chessground (GPL-3.0). Rules/PGN: chessops (GPL-3.0). Piece set: cburnett (CC BY-SA). Opening/tablebase data: Lichess APIs. Fianchetto itself is GPLv3.
+Engine: Stockfish (GPLv3). Board: chessground (GPL-3.0). Rules/PGN: chessops (GPL-3.0). Piece set: cburnett (CC BY-SA). Opening/tablebase/cloud-eval data: Lichess APIs. Sound samples: WintrChess (GPLv3, upstream provenance of the samples is not documented there; see `public/sounds/README.md`). Fianchetto itself is GPLv3.
 
 ## Design
 

@@ -1,9 +1,22 @@
-type SoundKind = 'move' | 'capture' | 'end';
+type SoundKind = 'move' | 'capture' | 'castle' | 'promote' | 'check' | 'end';
+
+export type { SoundKind };
 
 const STORAGE_KEY = 'fianchetto:sound';
+const BASE = import.meta.env?.BASE_URL ?? './';
+
+const SAMPLE_FILES: Record<SoundKind, string> = {
+  move: 'sounds/move.mp3',
+  capture: 'sounds/capture.mp3',
+  castle: 'sounds/castle.mp3',
+  promote: 'sounds/promote.mp3',
+  check: 'sounds/check.mp3',
+  end: 'sounds/gameend.mp3',
+};
 
 class SoundBank {
   private ctx: AudioContext | null = null;
+  private samples = new Map<SoundKind, HTMLAudioElement | null>();
   enabled: boolean;
 
   constructor() {
@@ -17,13 +30,47 @@ class SoundBank {
 
   play(kind: SoundKind): void {
     if (!this.enabled) return;
+    if (this.playSample(kind)) return;
+    this.playSynth(kind);
+  }
+
+  /** Play a bundled sample; returns false if it is not usable (missing file, blocked). */
+  private playSample(kind: SoundKind): boolean {
+    try {
+      let audio = this.samples.get(kind);
+      if (audio === null) return false; // previously failed; go straight to synth
+      if (!audio) {
+        audio = new Audio(BASE + SAMPLE_FILES[kind]);
+        audio.preload = 'auto';
+        this.samples.set(kind, audio);
+      }
+      const instance = audio.cloneNode() as HTMLAudioElement;
+      instance.volume = 0.9;
+      const played = instance.play();
+      if (played && typeof played.catch === 'function') {
+        played.catch(() => {
+          this.samples.set(kind, null);
+        });
+      }
+      return true;
+    } catch {
+      this.samples.set(kind, null);
+      return false;
+    }
+  }
+
+  /** WebAudio-generated fallback tones, used when samples cannot play. */
+  private playSynth(kind: SoundKind): void {
     try {
       this.ctx ??= new (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext!)();
       if (this.ctx.state === 'suspended') void this.ctx.resume();
       const now = this.ctx.currentTime;
       if (kind === 'move') this.click(now, 1250, 0.05);
       else if (kind === 'capture') this.thud(now);
-      else this.cadence(now);
+      else if (kind === 'end') this.cadence(now);
+      else if (kind === 'check') this.click(now, 1560, 0.09);
+      else if (kind === 'castle') this.click(now, 880, 0.06);
+      else this.click(now, 1760, 0.06);
     } catch {
       // Audio unavailable (autoplay policy, no device); stay silent.
     }

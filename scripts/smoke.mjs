@@ -131,6 +131,27 @@ try {
   await page.click('#blindfold');
   await new Promise(r => setTimeout(r, 250));
 
+  // Cloud eval toggle present and on by default (a cloud miss falls back to local Stockfish)
+  const cloudOn = await page.$eval('#cloud-eval', el => el.checked).catch(() => false);
+  ok('cloud eval toggle present and enabled', cloudOn);
+
+  // Terminal positions stop the engine and report the result
+  const matePgn = '1. f3 e5 2. g4 Qh4# 0-1';
+  await page.click('#import-pgn');
+  await page.waitForSelector('#pgn-input', { timeout: 3000 });
+  await page.evaluate(() => { document.querySelector('#pgn-input').value = ''; });
+  await page.type('#pgn-input', matePgn);
+  await page.click('#pgn-load');
+  await new Promise(r => setTimeout(r, 600));
+  await page.keyboard.press('End');
+  await new Promise(r => setTimeout(r, 800));
+  const terminalText = await page.$eval('#engine-idle', el => el.textContent ?? '').catch(() => '');
+  const terminalScore = await page.$eval('#evalbar-score', el => el.textContent ?? '').catch(() => '');
+  ok('terminal position stops engine with game over message', /checkmate|stalemate|draw/i.test(terminalText), `idle=${terminalText}`);
+  console.log('terminal eval bar shows:', terminalScore);
+  // Back to the example game for the remaining checks
+  await page.click('#nav-start');
+
   // About modal opens and closes
   await page.click('#about-open');
   await new Promise(r => setTimeout(r, 200));

@@ -3,11 +3,14 @@ import { game } from './game';
 import { BoardView } from './board';
 import type { Key } from './board';
 import { analyzePositions, engine, whitePov, winProbability, formatWhiteScore } from './engine';
-import type { EngineSnapshot } from './engine';
+import type { CloudResult } from './cloud';
+import { cachedCloudEval, fetchCloudEval, fenKey } from './cloud';
+import type { EngineLine, EngineSnapshot } from './engine';
 import { queryExplorer } from './explorer';
 import type { ExplorerSource, ExplorerData } from './explorer';
 import { queryTablebase, tablebaseEligible, verdictText } from './tablebase';
 import { sounds, readSetting, writeSetting } from './sound';
+import type { SoundKind } from './sound';
 import { captures, STARTING_FEN, turnOf } from './fen';
 import { renderMoveList } from './movelist';
 import type { MoveReview } from './movelist';
@@ -50,6 +53,7 @@ const settings = {
   depthCap: readSetting('fianchetto:depth-cap', 0),
   orientation: readSetting<'white' | 'black'>('fianchetto:orientation', 'white'),
   blindfold: readSetting('fianchetto:blindfold', false),
+  cloudEval: readSetting('fianchetto:cloud-eval', true),
 };
 
 let orientation = settings.orientation;
@@ -65,6 +69,10 @@ let reviewSignature = '';
 let reviewRunId = 0;
 let reviewCancel = false;
 let reviewRunning = false;
+let cloudLines: { fenKey: string; depth: number; lines: EngineLine[] } | null = null;
+let cloudRequestedKey = '';
+let engineTerminal: string | null = null;
+let lastViewedFen = '';
 
 // ---------- position helpers ----------
 
@@ -175,8 +183,14 @@ function commitMove(uci: string): void {
   const sanHint = game.sanFor(uci);
   const node = game.playUci(uci);
   if (!node || node === before) return;
-  const capture = sanHint?.includes('x') ?? false;
-  sounds.play(game.isTerminal() ? 'end' : capture ? 'capture' : 'move');
+  const san = sanHint ?? node.san;
+  let kind: SoundKind = 'move';
+  if (game.isTerminal()) kind = 'end';
+  else if (gamePosition().isCheck()) kind = 'check';
+  else if (san.includes('O-O') || san.includes('0-0')) kind = 'castle';
+  else if (san.includes('=')) kind = 'promote';
+  else if (san.includes('x')) kind = 'capture';
+  sounds.play(kind);
 }
 
 function handleEditorClick(square: Key): void {
@@ -208,7 +222,7 @@ function handleEditorClick(square: Key): void {
 // ---------- renderers ----------
 
 function currentBestShapes(): { orig: Key; dest: Key; brush: string }[] {
-  if (editorMode || !settings.bestArrow || settings.blindfold) return [];
+  if (editorMode || !settings.bestArrow || settings.blindfold || engineTerminal) return [];
   const move = lastEngineSnapshot?.lines?.[0]?.pv?.[0];
   if (!move || move.length < 4) return [];
   return [{ orig: move.slice(0, 2), dest: move.slice(2, 4), brush: 'brass' }];
@@ -216,9 +230,28 @@ function currentBestShapes(): { orig: Key; dest: Key; brush: string }[] {
 
 function updateAll(): void {
   const fen = currentFen();
+  if (fen !== lastViewedFen) {
+    lastViewedFen = fen;
+    cloudLines = null;
+    cloudRequestedKey = '';
+    bestArrowKey = '';
+    lastPvSignature = '';
+  }
   const pos = tryPositionFor(fen);
   const active = game.activeNode();
   const lastMove: [Key, Key] | null = active.parent ? [active.uci.slice(0, 2), active.uci.slice(2, 4)] : null;
+
+  engineTerminal = editorMode || !pos
+    ? null
+    : pos.isCheckmate()
+      ? pos.turn === 'white'
+        ? 'Checkmate. Black wins the game.'
+        : 'Checkmate. White wins the game.'
+      : pos.isStalemate()
+        ? 'Stalemate. The game is drawn.'
+        : pos.isInsufficientMaterial()
+          ? 'Draw. Neither side can checkmate.'
+          : null;
 
   ($('#board') as HTMLElement).classList.toggle('blindfold', settings.blindfold);
   document.body.classList.toggle('blindfold-on', settings.blindfold);
@@ -247,7 +280,42 @@ function updateAll(): void {
   renderGraph();
   scheduleExplorerRefresh();
   scheduleTablebaseRefresh();
-  if (pos) engine.analyze(fen);
+  if (engineTerminal) {
+    engine.stop();
+    renderEngineTerminal();
+  } else if (pos) {
+    engine.analyze(fen);
+  }
+  maybeRefreshCloud(engineTerminal ? null : fen);
+}
+
+function terminalEvalBar(): void {
+  const fill = $('#evalbar-fill') as HTMLDivElement;
+  const scoreEl = $('#evalbar-score') as HTMLSpanElement;
+  if (!engineTerminal) return;
+  if (engineTerminal.startsWith('Checkmate')) {
+    const whiteWins = engineTerminal.includes('White');
+    fill.style.height = whiteWins ? '100%' : '0%';
+    scoreEl.textContent = whiteWins ? '1-0' : '0-1';
+  } else {
+    fill.style.height = '50%';
+    scoreEl.textContent = '½-½';
+  }
+}
+
+function renderEngineTerminal(): void {
+  const depthEl = $('#engine-depth') as HTMLSpanElement;
+  const emptyEl = $('#engine-empty') as HTMLParagraphElement;
+  const idleEl = $('#engine-idle') as HTMLParagraphElement;
+  const listEl = $('#engine-lines') as HTMLOListElement;
+  depthEl.textContent = 'game over';
+  emptyEl.hidden = true;
+  idleEl.hidden = false;
+  idleEl.textContent = engineTerminal ?? 'Game over.';
+  listEl.innerHTML = '';
+  lastPvSignature = '';
+  bestArrowKey = '';
+  terminalEvalBar();
 }
 
 function renderCaptured(fen: string): void {
@@ -308,7 +376,12 @@ function renderGraph(): void {
 function initEngineControls(): void {
   const toggle = $('#engine-toggle') as HTMLInputElement;
   toggle.checked = engine.enabled;
-  toggle.addEventListener('change', () => engine.setEnabled(toggle.checked));
+  toggle.addEventListener('change', () => {
+    engine.setEnabled(toggle.checked);
+    cloudRequestedKey = '';
+    lastPvSignature = '';
+    if (toggle.checked) maybeRefreshCloud(currentFen());
+  });
 
   const multipv = $('#multipv') as HTMLSelectElement;
   multipv.value = String(settings.multipv);
@@ -359,17 +432,103 @@ function initEngineControls(): void {
     updateAll();
   });
 
+  const cloudEval = $('#cloud-eval') as HTMLInputElement;
+  cloudEval.checked = settings.cloudEval;
+  cloudEval.addEventListener('change', () => {
+    settings.cloudEval = cloudEval.checked;
+    writeSetting('fianchetto:cloud-eval', settings.cloudEval);
+    if (settings.cloudEval) {
+      cloudRequestedKey = '';
+      lastPvSignature = '';
+      maybeRefreshCloud(currentFen());
+    } else {
+      cloudLines = null;
+      lastPvSignature = '';
+      if (lastEngineSnapshot) {
+        renderEvalBar(lastEngineSnapshot);
+        renderEngineLines(lastEngineSnapshot);
+        updateBestArrow(lastEngineSnapshot);
+      }
+    }
+  });
+
   engine.onUpdate(snapshot => {
     lastEngineSnapshot = snapshot;
+    if (engineTerminal) {
+      renderEngineTerminal();
+      return;
+    }
     renderEvalBar(snapshot);
     renderEngineLines(snapshot);
-    if (snapshot.fen && snapshot.lines[0] && !editorMode) {
-      const line = snapshot.lines[0];
-      game.noteEval(snapshot.fen, whitePov(line.scoreType, line.score, snapshot.fen));
-      renderGraph();
+    if (snapshot.fen && !editorMode) {
+      const line = displayLines(snapshot).lines[0];
+      if (line) {
+        game.noteEval(snapshot.fen, whitePov(line.scoreType, line.score, snapshot.fen));
+        renderGraph();
+      }
     }
     updateBestArrow(snapshot);
+    maybeRefreshCloud(snapshot.fen ?? currentFen());
   });
+}
+
+/**
+ * Choose which lines to show: the deeper of the local worker's lines and the
+ * Lichess cloud eval for this position (when enabled and known).
+ */
+function displayLines(snapshot: EngineSnapshot): { lines: EngineLine[]; depth: number; nps: number | null; searching: boolean; source: 'local' | 'cloud' } {
+  const key = snapshot.fen ? fenKey(snapshot.fen) : null;
+  if (key && cloudLines && cloudLines.fenKey === key && cloudLines.lines.length > 0) {
+    const localDepth = snapshot.lines[0]?.depth ?? snapshot.depth;
+    if (cloudLines.depth >= localDepth) {
+      return { lines: cloudLines.lines, depth: cloudLines.depth, nps: null, searching: false, source: 'cloud' };
+    }
+  }
+  return { lines: snapshot.lines, depth: snapshot.depth, nps: snapshot.nps, searching: snapshot.searching, source: 'local' };
+}
+
+function maybeRefreshCloud(fen: string | null): void {
+  if (!fen || !settings.cloudEval || !engine.enabled || engineTerminal) return;
+  const key = fenKey(fen);
+  if (key === cloudRequestedKey) return;
+  cloudRequestedKey = key;
+  const cached = cachedCloudEval(fen);
+  if (cached !== undefined) {
+    if (cached) applyCloudResult(cached);
+    return;
+  }
+  void fetchCloudEval(fen, settings.multipv).then(result => {
+    if (result) applyCloudResult(result);
+  });
+}
+
+function applyCloudResult(result: CloudResult): void {
+  const key = result.fenKey;
+  if (fenKey(currentFen()) !== key) return; // user navigated elsewhere
+  const lines: EngineLine[] = result.lines.map(line => ({
+    multipv: line.multipv,
+    depth: line.depth,
+    scoreType: line.scoreType,
+    score: line.score,
+    nodes: null,
+    nps: null,
+    pv: line.pv,
+  }));
+  if (cloudLines && cloudLines.fenKey === key && cloudLines.depth >= result.depth) return;
+  cloudLines = { fenKey: key, depth: result.depth, lines };
+  const snapshot = lastEngineSnapshot;
+  if (snapshot) {
+    renderEvalBar(snapshot);
+    renderEngineLines(snapshot);
+    updateBestArrow(snapshot);
+    if (snapshot.fen && !editorMode) {
+      const top = displayLines(snapshot).lines[0];
+      if (top) {
+        game.noteEval(snapshot.fen, whitePov(top.scoreType, top.score, snapshot.fen));
+        renderGraph();
+      }
+    }
+  }
 }
 
 function renderEvalBar(snapshot: EngineSnapshot): void {
@@ -380,7 +539,7 @@ function renderEvalBar(snapshot: EngineSnapshot): void {
     scoreEl.textContent = 'off';
     return;
   }
-  const line = snapshot.lines[0];
+  const line = displayLines(snapshot).lines[0];
   if (!line || !snapshot.fen) {
     fill.style.height = '50%';
     scoreEl.textContent = '–';
@@ -401,6 +560,17 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
   if (!snapshot.enabled) {
     depthEl.textContent = 'engine off';
     emptyEl.hidden = false;
+    emptyEl.textContent = "Engine is off. Turn it on to see Stockfish's top moves.";
+    idleEl.hidden = true;
+    listEl.innerHTML = '';
+    lastPvSignature = '';
+    return;
+  }
+
+  if (snapshot.failed) {
+    depthEl.textContent = 'engine failed';
+    emptyEl.hidden = false;
+    emptyEl.textContent = 'Stockfish could not be loaded in this browser. Reload the page; if the problem persists, your browser may be blocking WebAssembly.';
     idleEl.hidden = true;
     listEl.innerHTML = '';
     lastPvSignature = '';
@@ -408,8 +578,11 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
   }
   emptyEl.hidden = true;
 
-  if (snapshot.lines.length === 0) {
+  const shown = displayLines(snapshot);
+
+  if (shown.lines.length === 0) {
     idleEl.hidden = false;
+    idleEl.textContent = 'Stockfish is starting…';
     listEl.innerHTML = '';
     depthEl.textContent = snapshot.searching ? 'depth …' : 'starting…';
     lastPvSignature = '';
@@ -417,11 +590,14 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
   }
   idleEl.hidden = true;
 
-  depthEl.textContent = snapshot.searching
-    ? `depth ${snapshot.depth} · ${((snapshot.nps ?? 0) / 1000).toFixed(0)}k n/s`
-    : `depth ${snapshot.depth}`;
+  depthEl.textContent =
+    shown.source === 'cloud'
+      ? `depth ${shown.depth} · cloud`
+      : shown.searching
+        ? `depth ${shown.depth} · ${((shown.nps ?? 0) / 1000).toFixed(0)}k n/s`
+        : `depth ${shown.depth}`;
 
-  const signature = snapshot.lines
+  const signature = shown.source + '|' + shown.lines
     .map(line => `${line.multipv}:${line.scoreType}${line.score}@${line.depth}:${line.pv.join(' ')}`)
     .join('|');
   if (signature === lastPvSignature) return;
@@ -429,7 +605,7 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
 
   listEl.innerHTML = '';
   const fen = snapshot.fen ?? game.activeNode().fen;
-  for (const line of snapshot.lines) {
+  for (const line of shown.lines) {
     const item = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
@@ -456,8 +632,8 @@ function renderEngineLines(snapshot: EngineSnapshot): void {
 }
 
 function updateBestArrow(snapshot: EngineSnapshot): void {
-  if (!settings.bestArrow || editorMode) return;
-  const move = snapshot.lines[0]?.pv[0] ?? '';
+  if (!settings.bestArrow || editorMode || engineTerminal) return;
+  const move = displayLines(snapshot).lines[0]?.pv[0] ?? '';
   if (move === bestArrowKey) return;
   bestArrowKey = move;
   board.sync({

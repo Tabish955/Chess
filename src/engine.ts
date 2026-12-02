@@ -13,6 +13,8 @@ export interface EngineLine {
 
 export interface EngineSnapshot {
   enabled: boolean;
+  /** False when the Stockfish worker failed to load or crashed (e.g. blocked WebAssembly). */
+  failed: boolean;
   ready: boolean;
   searching: boolean;
   depth: number;
@@ -34,6 +36,7 @@ class Engine {
   private currentFen: string | null = null;
   private startedFen: string | null = null;
   private searching = false;
+  private workerError = false;
   private multipv = 3;
   private depthCap = 0;
   enabled = true;
@@ -44,6 +47,7 @@ class Engine {
       this.worker = new Worker(ENGINE_URL);
       this.worker.onmessage = event => this.handleLine(String(event.data));
       this.worker.onerror = () => {
+        this.workerError = true;
         this.ready = false;
         this.searching = false;
         this.emit(0, null, false);
@@ -51,6 +55,7 @@ class Engine {
       this.worker.postMessage('uci');
     } catch {
       this.worker = null;
+      this.workerError = true;
     }
   }
 
@@ -184,7 +189,7 @@ class Engine {
     const lines = [...this.lines.values()].sort((a, b) => a.multipv - b.multipv);
     const bestDepth = lines.length > 0 ? Math.min(...lines.map(l => l.depth)) : depth;
     const bestNps = lines.find(l => l.nps)?.nps ?? nps;
-    return { enabled: this.enabled, ready: this.ready, searching, depth: bestDepth, nps: bestNps, fen: this.startedFen, lines };
+    return { enabled: this.enabled, failed: this.workerError || this.worker === null, ready: this.ready, searching, depth: bestDepth, nps: bestNps, fen: this.startedFen, lines };
   }
 
   private emit(depth: number, nps: number | null, searching: boolean): void {
