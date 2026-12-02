@@ -1,5 +1,7 @@
 # Fianchetto
 
+**Live:** [fianchetto-eosin.vercel.app](https://fianchetto-eosin.vercel.app)
+
 Fianchetto is a local-first chess analysis board that runs entirely in your browser. Stockfish 19 (lite) is compiled to WebAssembly and evaluates the position in this tab. There are no accounts and no server; your games never leave your machine, except for the two read-only lookup calls described under [Network calls](#network-calls).
 
 ![License](https://img.shields.io/badge/license-GPLv3-blue)
