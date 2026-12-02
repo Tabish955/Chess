@@ -43,10 +43,12 @@ Density is the point: a 13–14px UI body, 12px mono, generous line height in th
 - **Move list**: numbered ledger with pill move tokens; the current token is filled with the accent.
 - **Buttons**: rounded rectangles; primary actions in the accent with dark ink text; secondary in panel-2 with hairline borders.
 - **Tabs** (engine / explorer / editor): quiet text tabs; the selected tab is an accent pill.
+- **Broadcasts button** (header): a quiet ghost button opens the full-screen broadcasts arena; inside it, searchable event cards, a round view with small boards, ticking clocks, status chips and one-click analysis actions keep the workbench register rather than becoming a marketing page.
 
 ## Layout
 
-- Header: wordmark left, theme segmented control + About right, 1px hairline below.
+- Header: wordmark left, Broadcasts + theme segmented control + About right, 1px hairline below.
+- Broadcasts arena: fixed full-screen overlay, sticky top bar, hero + search on the list view; round view uses a responsive grid of 238px+ board cards with last-move highlighting and dark clock pills.
 - Main grid (≥1100px): moves/graph column 320px | board column flexible | tools column 380px. Below that: board first, tools stack; <780px single column with board full-bleed.
 - Board frame: generously rounded corners, shadow-cast onto the workbench.
 - Footer: one hairline, data sources and license attribution, keyboard hints.

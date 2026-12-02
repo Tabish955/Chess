@@ -6,6 +6,7 @@ import { analyzePositions, engine, whitePov, winProbability, formatWhiteScore } 
 import type { CloudResult } from './cloud';
 import { cachedCloudEval, fetchCloudEval, fenKey } from './cloud';
 import { openingForMoves } from './openings';
+import { initBroadcasts } from './broadcast';
 import { uciLineToSan } from './pv';
 import type { EngineLine, EngineSnapshot } from './engine';
 import { queryExplorer } from './explorer';
@@ -1213,7 +1214,8 @@ function initKeyboard(): void {
     const target = event.target as HTMLElement | null;
     const inField = target && /^(input|textarea|select)$/i.test(target.tagName);
     const modalOpen = !(document.getElementById('modal-backdrop') as HTMLDivElement).hidden;
-    if (inField || modalOpen) return;
+    const broadcastsOpen = document.body.classList.contains('broadcasts-open');
+    if (inField || modalOpen || broadcastsOpen) return;
     switch (event.key) {
       case 'ArrowLeft':
         event.preventDefault();
@@ -1491,6 +1493,30 @@ function openImportModal(): void {
   });
 }
 
+function openBroadcastGame(pgn: string, label: string, options?: { silent?: boolean }): void {
+  const result = game.loadPgn(pgn);
+  if (!result.ok) {
+    if (!options?.silent) showToast(result.error);
+    return;
+  }
+  editorMode = false;
+  reviewMap = null;
+  reviewSignature = '';
+  reviewRunId += 1;
+  reviewCancel = false;
+  reviewRunning = false;
+  lastEngineSnapshot = null;
+  cloudLines = null;
+  cloudRequestedKey = '';
+  lastPvSignature = '';
+  bestArrowKey = '';
+  bestMoveSan = '';
+  (document.getElementById('tab-engine') as HTMLButtonElement).click();
+  game.goEnd();
+  if (!options?.silent) showToast(`Loaded ${label}`);
+  updateAll();
+}
+
 function openFenModal(): void {
   const body = buildModalBody(`
     <p>Load any position by FEN. The Editor tab is a better fit for building a position from scratch.</p>
@@ -1526,13 +1552,13 @@ function initAbout(): void {
     const body = buildModalBody(`
       <p>Fianchetto is a chess analysis board that runs entirely in your browser. Nothing about your games is uploaded, and there is no account to create.</p>
       <h3>How it works</h3>
-      <p>Stockfish 19 (lite) is compiled to WebAssembly and evaluated locally in this tab. Opening statistics come from the Lichess master database and Lichess games; tablebase verdicts (seven pieces or fewer) come from the Lichess Syzygy service. When Lichess has a precomputed deep evaluation for your position, it is shown alongside yours (marked "cloud"); otherwise local Stockfish keeps working and you never wait on the network. Those lookups are the only network calls, and they carry only the current position.</p>
+      <p>Stockfish 19 (lite) is compiled to WebAssembly and evaluated locally in this tab. Opening statistics come from the Lichess master database and Lichess games; tablebase verdicts (seven pieces or fewer) come from the Lichess Syzygy service. When Lichess has a precomputed deep evaluation for your position, it is shown alongside yours (marked "cloud"); otherwise local Stockfish keeps working and you never wait on the network. Broadcasts fetch public tournament list, round boards/clocks and PGN feeds from the same provider; the broadcast endpoints fetch public tournament data, while the position lookups carry only the current position. The position lookups carry only the current position; broadcast requests carry no positions from your analysis board.</p>
       <h3>What is inside</h3>
-      <p>Board navigation with full PGN support including variations and comments, an evaluation bar and graph, up to five engine lines, a best-move arrow, an opening explorer with rating and speed filters, a local opening book that names the line you are playing (works offline), 7-piece tablebase verdicts, a prominent best-move chip next to the engine lines, a position editor, PGN/FEN import and export, direct move input in SAN or UCI (<span class="mono">Nf3</span>, <span class="mono">exd5</span>, <span class="mono">O-O</span>, <span class="mono">g1f3</span>), a blindfold mode that hides the pieces and blurs the engine's suggested continuations (the move list stays readable), and a simplified game-review pass that flags inaccuracies, mistakes and blunders from a local fixed-depth search. That review is a rough guide in the spirit of lichess's accuracy pass, it is not lichess's model and does not reproduce their numbers. Fianchetto is an analysis board, not a chess server: no accounts, no saved games, no practice opponents.</p>
+      <p>Board navigation with full PGN support including variations and comments, an evaluation bar and graph, up to five engine lines, a best-move arrow, an opening explorer with rating and speed filters, a local opening book that names the line you are playing (works offline), 7-piece tablebase verdicts, a prominent best-move chip next to the engine lines, a position editor, PGN/FEN import and export, direct move input in SAN or UCI (<span class="mono">Nf3</span>, <span class="mono">exd5</span>, <span class="mono">O-O</span>, <span class="mono">g1f3</span>), a blindfold mode that hides the pieces and blurs the engine's suggested continuations (the move list stays readable), and a simplified game-review pass that flags inaccuracies, mistakes and blunders from a local fixed-depth search, and a broadcasts arena for live and upcoming tournaments with small boards, ticking clocks and one-click loading into analysis. That review is a rough guide in the spirit of lichess's accuracy pass, it is not lichess's model and does not reproduce their numbers. Fianchetto is an analysis board, not a chess server: no accounts, no saved games, no practice opponents.</p>
       <h3>Keyboard</h3>
       <p><span class="mono">←</span> previous move · <span class="mono">→</span> next move · <span class="mono">Home</span>/<span class="mono">End</span> first/last · <span class="mono">F</span> flip board</p>
       <h3>Licenses</h3>
-      <p>Stockfish (GPLv3) · chessground (GPL-3.0) · chessops (GPL-3.0) · cburnett piece set (CC BY-SA) · Lichess opening and tablebase APIs</p>
+      <p>Stockfish (GPLv3) · chessground (GPL-3.0) · chessops (GPL-3.0) · cburnett piece set (CC BY-SA) · Lichess opening, tablebase, cloud-eval and broadcast APIs</p>
       <p>Fianchetto is not affiliated with Lichess.</p>
     `);
     openModal({ title: 'About Fianchetto', body });
@@ -1551,6 +1577,7 @@ initGameActions();
 initSanInput();
 initReviewControls();
 initAbout();
+initBroadcasts({ openGame: openBroadcastGame, currentFen, notify: showToast });
 initKeyboard();
 
 game.onChange(() => updateAll());

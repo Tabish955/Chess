@@ -31,6 +31,7 @@
           <button type="button" id="theme-dark" aria-pressed="true">Dark</button>
           <button type="button" id="theme-light" aria-pressed="false">Light</button>
         </div>
+        <button type="button" class="btn btn-ghost" id="broadcasts-open">Broadcasts</button>
         <button type="button" class="btn btn-ghost" id="about-open">About</button>
       </div>
     </header>
@@ -238,8 +239,72 @@
       </section>
     </main>
 
-    <footer class="footer">
-      <p>Fianchetto runs Stockfish 19 (lite) locally in your browser. Tablebase, explorer and optional cloud-eval lookups query lichess.org/lichess.ovh; positions are sent there only while you visit this page. The opening book is local and works offline.</p>
+
+    <div class="broadcasts-screen" id="broadcasts-screen" hidden role="dialog" aria-modal="true" aria-labelledby="broadcasts-title">
+      <header class="broadcasts-topbar">
+        <button type="button" class="btn btn-ghost broadcasts-back" id="broadcasts-close" aria-label="Back to analysis">← Analysis</button>
+        <div class="broadcasts-heading">
+          <h2 id="broadcasts-title">Live broadcasts</h2>
+          <p id="broadcasts-subtitle">Follow real games, clocks and boards in one place.</p>
+        </div>
+        <div class="broadcasts-top-actions">
+          <button type="button" class="btn btn-ghost" id="broadcasts-new-window" title="Open the broadcasts arena in another window">Open in new window</button>
+          <button type="button" class="btn" id="broadcasts-refresh">Reload</button>
+        </div>
+      </header>
+
+      <main class="broadcasts-main" id="broadcasts-list-view">
+        <div class="broadcasts-hero">
+          <div>
+            <span class="broadcasts-kicker">Tournament coverage</span>
+            <h1>Broadcasts</h1>
+            <p>Upcoming championships, live rounds and just-finished boards — searchable, sortable and one click away from the analysis board.</p>
+          </div>
+          <label class="broadcasts-search">
+            <span class="visually-hidden">Search broadcasts</span>
+            <input type="search" id="broadcasts-search" placeholder="Search events, places, players or rounds…" autocomplete="off" spellcheck="false" />
+          </label>
+        </div>
+        <div class="broadcasts-filter-row" role="group" aria-label="Filter broadcasts">
+          <button type="button" class="seg-btn is-active" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="seg-btn" data-filter="live" aria-pressed="false">Live now</button>
+          <button type="button" class="seg-btn" data-filter="upcoming" aria-pressed="false">Upcoming</button>
+          <button type="button" class="seg-btn" data-filter="finished" aria-pressed="false">Recent</button>
+        </div>
+        <p class="broadcasts-status" id="broadcasts-status" role="status" aria-live="polite"></p>
+        <div class="broadcasts-grid" id="broadcasts-grid" aria-live="polite"></div>
+      </main>
+
+      <main class="broadcasts-round" id="broadcasts-round-view" hidden>
+        <div class="round-crumbs">
+          <button type="button" class="crumb-btn" id="broadcasts-back-to-list">Broadcasts</button>
+          <span aria-hidden="true">›</span>
+          <span id="round-crumb-tour">Tournament</span>
+        </div>
+        <div class="round-hero">
+          <div class="round-copy">
+            <span class="broadcasts-kicker" id="round-tier"></span>
+            <h1 id="round-title">Round</h1>
+            <p id="round-meta"></p>
+            <div class="round-chips" id="round-chips"></div>
+          </div>
+          <div class="round-actions">
+            <button type="button" class="btn btn-primary" id="round-load-first">Analyse first live board</button>
+            <a class="btn btn-ghost" id="round-source-link" href="https://lichess.org/broadcast" target="_blank" rel="noopener noreferrer">Source event</a>
+          </div>
+        </div>
+        <div class="round-follow" id="round-follow" hidden>
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="round-follow-text">Following the live game on your analysis board.</span>
+          <button type="button" class="btn btn-ghost btn-small" id="round-stop-follow">Stop following</button>
+        </div>
+        <p class="broadcasts-status" id="round-status" role="status" aria-live="polite"></p>
+        <div class="games-grid" id="games-grid" aria-live="polite"></div>
+      </main>
+    </div>
+
+<footer class="footer">
+      <p>Fianchetto runs Stockfish 19 (lite) locally in your browser. Tablebase, explorer and optional cloud-eval lookups query lichess.org/lichess.ovh; positions are sent there only while you visit this page. Broadcasts fetch public event data from the same provider; no positions from your board are sent. The opening book is local and works offline.</p>
       <p class="shortcuts">← → moves · Home/End ends · F flips the board</p>
       <p class="licenses">Engine: Stockfish (GPLv3) · Board: chessground · Pieces: cburnett (CC BY-SA) · Not affiliated with Lichess</p>
     </footer>
