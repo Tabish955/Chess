@@ -3216,3 +3216,78 @@ body.broadcasts-open {
 }
 .player-color-dot.white { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35); }
 .player-color-dot.black { background: #45423d; border: 1px solid rgba(255, 255, 255, 0.35); }
+
+/* --- Header broadcasts hint + inline move metadata --- */
+.broadcasts-open-btn { display: inline-flex; align-items: center; gap: 8px; }
+.broadcasts-new {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: 999px;
+  padding: 2px 7px;
+  line-height: 1.4;
+}
+.move-meta-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 4px 22px;
+}
+.move-meta {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-soft);
+  color: var(--muted);
+}
+.move-meta-eval { color: var(--accent-strong); border-color: rgba(129, 182, 76, 0.35); }
+.move-comment-inline { display: inline; margin: 0; font-size: 11px; }
+.graph-empty { text-align: center; }
+
+/* --- Explorer database tabs (game view) --- */
+.game-opening-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.explorer-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-soft);
+}
+.explorer-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.explorer-tab:hover { color: var(--text); }
+.explorer-tab.is-active { background: var(--accent); color: var(--accent-ink); }
+
+/* --- Board coordinates: legible on both square tones --- */
+.cg-wrap coords coord {
+  color: rgba(0, 0, 0, 0.62);
+  font-weight: 700;
+  text-shadow: 0 0 2px rgba(255, 255, 255, 0.45);
+}

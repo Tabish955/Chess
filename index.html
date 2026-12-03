@@ -31,7 +31,7 @@
           <button type="button" id="theme-dark" aria-pressed="true">Dark</button>
           <button type="button" id="theme-light" aria-pressed="false">Light</button>
         </div>
-        <button type="button" class="btn btn-ghost" id="broadcasts-open">Broadcasts</button>
+        <button type="button" class="btn btn-ghost broadcasts-open-btn" id="broadcasts-open">Broadcasts<span class="broadcasts-new" aria-hidden="true">Game view</span></button>
         <button type="button" class="btn btn-ghost" id="about-open">About</button>
       </div>
     </header>
@@ -380,7 +380,7 @@
               <div class="game-moves" id="game-moves" role="listbox" aria-label="Move list"></div>
             </section>
             <section class="game-card game-opening-card">
-              <h4 class="game-card-title">Opening · Masters</h4>
+              <h4 class="game-card-title game-opening-title"><span>Opening</span><span class="explorer-tabs" id="game-explorer-tabs" role="tablist" aria-label="Explorer database"><button type="button" class="explorer-tab is-active" role="tab" data-explorer-tab="masters" aria-selected="true">Masters</button><button type="button" class="explorer-tab" role="tab" data-explorer-tab="lichess" aria-selected="false">Lichess</button></span></h4>
               <div class="opening-name-line"><span class="eco-chip" id="game-view-opening-eco">–</span><span class="opening-name" id="game-view-opening-name">Not started</span></div>
               <div class="explorer-meta"><span id="game-explorer-games"></span></div>
               <div class="explorer-moves" id="game-explorer-moves"></div>

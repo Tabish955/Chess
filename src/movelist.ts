@@ -76,10 +76,7 @@ function renderLine(
       }
     }
     if (node.comment) {
-      const comment = document.createElement('span');
-      comment.className = 'move-comment';
-      comment.textContent = node.comment;
-      container.appendChild(comment);
+      renderComment(container, node.comment);
     }
     for (let i = 1; i < node.children.length; i += 1) {
       const alt = document.createElement('div');
@@ -91,6 +88,49 @@ function renderLine(
     ply += 1;
     first = false;
   }
+}
+
+/** Render a PGN comment, surfacing [%eval] and [%clk] as compact inline badges. */
+function renderComment(container: HTMLElement, raw: string): void {
+  const tokens: HTMLElement[] = [];
+  const evalMatch = raw.match(/\[%eval\s+([^\]]+)\]/);
+  if (evalMatch) {
+    const badge = document.createElement('span');
+    badge.className = 'move-meta move-meta-eval';
+    badge.textContent = evalMatch[1].trim().replace('#', 'M');
+    badge.title = `Evaluation at this position: ${badge.textContent}`;
+    tokens.push(badge);
+  }
+  const clockMatch = raw.match(/\[%clk\s+([^\]]+)\]/);
+  if (clockMatch) {
+    const badge = document.createElement('span');
+    badge.className = 'move-meta move-meta-clk';
+    badge.textContent = `◷ ${clockMatch[1].trim()}`;
+    badge.title = `Clock: ${clockMatch[1].trim()}`;
+    tokens.push(badge);
+  }
+  const rest = raw
+    .replace(/\[%eval\s+[^\]]+\]/g, ' ')
+    .replace(/\[%clk\s+[^\]]+\]/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (tokens.length) {
+    const line = document.createElement('span');
+    line.className = 'move-meta-line';
+    for (const token of tokens) line.appendChild(token);
+    if (rest) {
+      const inline = document.createElement('span');
+      inline.className = 'move-comment move-comment-inline';
+      inline.textContent = rest;
+      line.appendChild(inline);
+    }
+    container.appendChild(line);
+    return;
+  }
+  const comment = document.createElement('span');
+  comment.className = 'move-comment';
+  comment.textContent = raw;
+  container.appendChild(comment);
 }
 
 function moveButton(

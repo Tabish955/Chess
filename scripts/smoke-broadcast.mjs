@@ -156,6 +156,19 @@ page.on('request', request => {
     request.respond({ status: 200, contentType: 'application/x-chess-pgn', headers: { 'Access-Control-Allow-Origin': '*' }, body: pgn });
     return;
   }
+  if (/^https:\/\/explorer\.lichess\.ovh\/lichess\?/.test(url)) {
+    const lichessDb = {
+      opening: { eco: 'C20', name: 'Open Game' },
+      white: 8000, draws: 3000, black: 6500,
+      moves: [
+        { uci: 'g1f3', san: 'Nf3', white: 2900, draws: 1100, black: 2400, games: 6400 },
+        { uci: 'e2e4', san: 'e4', white: 2500, draws: 900, black: 2100, games: 5500 },
+      ],
+      topGames: [],
+    };
+    request.respond({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(lichessDb) });
+    return;
+  }
   if (/^https:\/\/explorer\.lichess\.ovh\/masters\?/.test(url)) {
     const masters = {
       opening: { eco: 'B00', name: "King's Pawn Opening" },
@@ -251,6 +264,16 @@ const moveRows = await page.$$eval('.explorer-move-row', els => els.length);
 check('masters moves render for the position', moveRows >= 3, `rows=${moveRows}`);
 const explorerGames = await page.$eval('#game-explorer-games', el => el.textContent ?? '').catch(() => '');
 check('masters game count renders', /masters games/.test(explorerGames), explorerGames);
+await page.click('[data-explorer-tab="lichess"]');
+await page.waitForFunction(() => /lichess games/.test(document.getElementById('game-explorer-games')?.textContent ?? ''), { timeout: 6000 }).catch(() => {});
+const lichessGames = await page.$eval('#game-explorer-games', el => el.textContent ?? '').catch(() => '');
+check('lichess tab shows lichess database totals', /lichess games/.test(lichessGames), lichessGames);
+const lichessRows = await page.$$eval('.explorer-move-row', els => els.length);
+check('lichess tab renders its own moves', lichessRows >= 2, `rows=${lichessRows}`);
+await page.click('[data-explorer-tab="masters"]');
+await page.waitForFunction(() => /masters games/.test(document.getElementById('game-explorer-games')?.textContent ?? ''), { timeout: 6000 }).catch(() => {});
+const mastersGamesAgain = await page.$eval('#game-explorer-games', el => el.textContent ?? '').catch(() => '');
+check('switching back to masters restores masters totals', /masters games/.test(mastersGamesAgain), mastersGamesAgain);
 await page.waitForFunction(() => document.querySelectorAll('.top-game-row').length >= 2, { timeout: 6000 }).catch(() => {});
 const topGames = await page.$eval('#game-top-games', el => el.textContent ?? '').catch(() => '');
 check('top games render from the masters feed', /Nepomniachtchi/.test(topGames), topGames.slice(0, 120));

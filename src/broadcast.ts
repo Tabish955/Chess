@@ -127,6 +127,7 @@ interface GameViewState {
   explorerFen: string;
   explorerAbort: AbortController | null;
   topGamesAbort: AbortController | null;
+  explorerTab: 'masters' | 'lichess';
 }
 
 const LIST_ENDPOINT = 'https://lichess.org/api/broadcast?nb=50';
@@ -620,6 +621,18 @@ class BroadcastsArena {
       if (gv) void this.loadGameToBoard(gv.gameId, { follow: !this.isFinishedGame(gv.gameId), silent: false });
     });
     $('#game-back-to-live').addEventListener('click', () => this.seekGame((this.gameView?.moves.length ?? 1) - 1));
+    $('#game-explorer-tabs').addEventListener('click', event => {
+      const button = (event.target as HTMLElement).closest<HTMLElement>('[data-explorer-tab]');
+      if (!button) return;
+      const gv = this.gameView;
+      if (!gv) return;
+      const tab = button.dataset.explorerTab === 'lichess' ? 'lichess' : 'masters';
+      if (gv.explorerTab === tab) return;
+      gv.explorerTab = tab;
+      this.renderExplorerTabs();
+      gv.explorerFen = '';
+      void this.refreshExplorer();
+    });
     $('#game-engine-toggle').addEventListener('change', event => {
       const gv = this.gameView;
       if (!gv) return;
@@ -1321,11 +1334,13 @@ class BroadcastsArena {
       explorerFen: '',
       explorerAbort: null,
       topGamesAbort: null,
+      explorerTab: this.gameView?.explorerTab ?? 'masters',
     };
     if (pushHash) {
       const next = `#broadcasts/game/${roundId}/${gameId}`;
       if (window.location.hash !== next) window.history.replaceState(null, '', next);
     }
+    this.renderExplorerTabs();
     this.showGameShell();
     $('#game-crumb-label').textContent = `Board ${game.boardNumber} · ${game.white.name} vs ${game.black.name}`;
     $('#game-board-chip').textContent = `Board ${game.boardNumber}`;
@@ -1645,9 +1660,21 @@ class BroadcastsArena {
     }).join('');
   }
 
+  private renderExplorerTabs(): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    for (const button of Array.from(document.querySelectorAll<HTMLElement>('#game-explorer-tabs [data-explorer-tab]'))) {
+      const active = button.dataset.explorerTab === gv.explorerTab;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', String(active));
+    }
+  }
+
   private async refreshExplorer(): Promise<void> {
     const gv = this.gameView;
     if (!gv) return;
+    this.renderExplorerTabs();
+    const source = gv.explorerTab;
     const fen = this.gameViewFen();
     const ecoEl = $('#game-view-opening-eco');
     const nameEl = $('#game-view-opening-name');
@@ -1676,34 +1703,39 @@ class BroadcastsArena {
     const sigmaEl = $('#game-explorer-sigma');
     const gamesEl = $('#game-explorer-games');
     const topEl = $('#game-top-games');
-    movesEl.innerHTML = '<div class="engine-placeholder">Loading masters…</div>';
+    movesEl.innerHTML = `<div class="engine-placeholder">Loading ${source === 'masters' ? 'masters' : 'lichess'} games…</div>`;
     sigmaEl.textContent = '';
     gamesEl.textContent = '';
     try {
-      const data = await queryExplorer('masters', fen, { ratings: [], speeds: [] }, { name: '', color: 'both' }, abort.signal);
+      const data = await queryExplorer(source, fen, { ratings: [], speeds: [] }, { name: '', color: 'both' }, abort.signal);
       if (abort.signal.aborted || this.gameView !== gv) return;
       if (data.opening) {
         ecoEl.textContent = data.opening.eco || ecoEl.textContent;
         nameEl.textContent = data.opening.name;
         nameEl.title = data.opening.name;
       }
-      this.renderExplorerMoves(data, movesEl, sigmaEl, gamesEl);
-      void this.refreshTopGames(gv, fen, topEl);
+      this.renderExplorerMoves(data, movesEl, sigmaEl, gamesEl, source);
+      if (source === 'masters') {
+        void this.refreshTopGames(gv, fen, topEl);
+      } else {
+        topEl.innerHTML = '';
+      }
     } catch {
       if (abort.signal.aborted || this.gameView !== gv) return;
-      movesEl.innerHTML = '<div class="engine-placeholder">Masters database is unavailable right now.</div>';
+      movesEl.innerHTML = `<div class="engine-placeholder">${source === 'masters' ? 'Masters' : 'Lichess'} database is unavailable right now.</div>`;
       gamesEl.textContent = '';
       sigmaEl.textContent = '';
       topEl.innerHTML = '';
     }
   }
 
-  private renderExplorerMoves(data: ExplorerData, movesEl: HTMLElement, sigmaEl: HTMLElement, gamesEl: HTMLElement): void {
+  private renderExplorerMoves(data: ExplorerData, movesEl: HTMLElement, sigmaEl: HTMLElement, gamesEl: HTMLElement, source: 'masters' | 'lichess'): void {
     const moves = data.moves.filter(move => move.total > 0).slice(0, 5);
     const total = data.moves.reduce((sum, move) => sum + move.total, 0);
-    gamesEl.textContent = total > 0 ? `${total.toLocaleString()} masters games` : 'No masters games';
+    const label = source === 'masters' ? 'masters' : 'lichess';
+    gamesEl.textContent = total > 0 ? `${total.toLocaleString()} ${label} games` : `No ${label} games`;
     if (!moves.length) {
-      movesEl.innerHTML = '<div class="engine-placeholder">Off the masters radar from here.</div>';
+      movesEl.innerHTML = `<div class="engine-placeholder">Off the ${label} radar from here.</div>`;
       sigmaEl.textContent = '';
       return;
     }
