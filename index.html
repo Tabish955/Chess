@@ -306,6 +306,93 @@
         <p class="broadcasts-status" id="round-status" role="status" aria-live="polite"></p>
         <div class="games-grid" id="games-grid" aria-live="polite"></div>
       </main>
+      <main class="broadcasts-game" id="broadcasts-game-view" hidden>
+        <div class="game-crumbs">
+          <button type="button" class="crumb-btn" id="game-back-to-round">← Round</button>
+          <span aria-hidden="true">›</span>
+          <span id="game-crumb-label">Board 1</span>
+          <span class="game-live-pill" id="game-live-pill" hidden>Live</span>
+          <span class="game-spacer"></span>
+          <button type="button" class="btn btn-ghost btn-small" id="game-flip">Flip board</button>
+          <button type="button" class="btn btn-ghost btn-small" id="game-copy-pgn">Copy PGN</button>
+          <button type="button" class="btn btn-primary btn-small" id="game-open-board">Open in analysis board</button>
+        </div>
+        <div class="game-layout">
+          <aside class="game-rail game-rail-left">
+            <section class="game-card game-info-card">
+              <div class="game-info-head">
+                <span class="board-chip" id="game-board-chip">Board 1</span>
+                <span class="game-info-time" id="game-start-time"></span>
+              </div>
+              <h3 id="game-event-name">Event</h3>
+              <p class="game-info-meta" id="game-event-meta"></p>
+              <ul class="game-facts" id="game-facts"></ul>
+            </section>
+            <section class="game-card game-boards-card">
+              <h4 class="game-card-title">Boards in this round</h4>
+              <div class="board-switcher" id="game-board-switcher"></div>
+            </section>
+            <section class="game-card game-moments-card">
+              <h4 class="game-card-title">Key moments</h4>
+              <div id="game-moments" class="game-moments"></div>
+            </section>
+          </aside>
+          <section class="game-center">
+            <div class="game-player-bar" id="game-bar-top"></div>
+            <div class="game-board-row">
+              <div class="game-evalbar" id="game-evalbar" role="meter" aria-label="Evaluation, White's perspective" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" title="Evaluation">
+                <div class="game-evalbar-black" id="game-evalbar-black"></div>
+                <div class="game-evalbar-fill" id="game-evalbar-fill"></div>
+                <span class="game-evalbar-score" id="game-evalbar-score">–</span>
+              </div>
+              <div class="game-board-frame">
+                <div class="game-board" id="game-board" role="img" aria-label="Game position"></div>
+                <button type="button" class="back-to-live" id="game-back-to-live" hidden>Back to live</button>
+              </div>
+            </div>
+            <div class="game-player-bar" id="game-bar-bottom"></div>
+            <canvas class="game-eval-graph" id="game-eval-graph" height="64" aria-label="Evaluation graph; select to jump to a move"></canvas>
+          </section>
+          <aside class="game-rail game-rail-right">
+            <section class="game-card game-engine-card">
+              <div class="engine-card-head">
+                <div>
+                  <h4 class="game-card-title">Stockfish 19 <span class="engine-tag">lite</span></h4>
+                  <p class="engine-sub" id="game-engine-sub">runs in this tab</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="game-engine-toggle" checked />
+                  <span class="switch-track" aria-hidden="true"></span>
+                  <span class="switch-label">Engine</span>
+                </label>
+              </div>
+              <div class="engine-eval-line">
+                <div class="engine-eval-big" id="game-eval-big">–</div>
+                <div class="engine-eval-side">
+                  <span class="engine-depth" id="game-eval-depth">depth –</span>
+                  <span class="engine-feed-eval" id="game-feed-eval" hidden></span>
+                </div>
+              </div>
+              <div class="engine-lines" id="game-engine-lines"></div>
+            </section>
+            <section class="game-card game-movelist-card">
+              <h4 class="game-card-title">Moves <span class="movelist-hint">click to jump</span></h4>
+              <div class="game-moves" id="game-moves" role="listbox" aria-label="Move list"></div>
+            </section>
+            <section class="game-card game-opening-card">
+              <h4 class="game-card-title">Opening · Masters</h4>
+              <div class="opening-name-line"><span class="eco-chip" id="game-view-opening-eco">–</span><span class="opening-name" id="game-view-opening-name">Not started</span></div>
+              <div class="explorer-meta"><span id="game-explorer-games"></span></div>
+              <div class="explorer-moves" id="game-explorer-moves"></div>
+              <div class="explorer-sigma" id="game-explorer-sigma"></div>
+            </section>
+            <section class="game-card game-top-games">
+              <h4 class="game-card-title">Top games</h4>
+              <div id="game-top-games" class="top-games"></div>
+            </section>
+          </aside>
+        </div>
+      </main>
     </div>
 
 <footer class="footer">

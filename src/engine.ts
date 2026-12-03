@@ -28,7 +28,7 @@ export type EngineListener = (snapshot: EngineSnapshot) => void;
 
 const ENGINE_URL = `${import.meta.env?.BASE_URL ?? './'}engine/stockfish-19-lite-single.js`;
 
-class Engine {
+export class Engine {
   private worker: Worker | null = null;
   private ready = false;
   private listeners = new Set<EngineListener>();

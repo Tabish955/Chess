@@ -147,3 +147,44 @@ export async function queryExplorer(
   const [whiteRaw, blackRaw] = await Promise.all([fetchJson(whiteUrl, signal), fetchJson(blackUrl, signal)]);
   return store(key, mergePlayer(toData(whiteRaw), toData(blackRaw)));
 }
+
+export interface TopGame {
+  id: string;
+  winner: string | null;
+  year: number | null;
+  white: { name: string; rating: number | null };
+  black: { name: string; rating: number | null };
+}
+
+const topCache = new Map<string, TopGame[]>();
+
+interface RawTopGame {
+  id?: string;
+  winner?: string | null;
+  year?: number | string;
+  white?: { name?: string; rating?: number };
+  black?: { name?: string; rating?: number };
+}
+
+export async function queryTopGames(fen: string, signal: AbortSignal): Promise<TopGame[]> {
+  const key = fen;
+  const hit = topCache.get(key);
+  if (hit) return hit;
+  const url = `${EXPLORER_BASE}/masters?fen=${encodeURIComponent(fen)}&moves=0&topGames=5&recentGames=0`;
+  const response = await fetch(url, { signal, headers: { accept: 'application/json' } });
+  if (!response.ok) throw new Error(`Top games request failed with HTTP ${response.status}`);
+  const raw = (await response.json()) as { topGames?: RawTopGame[] };
+  const games = (raw.topGames ?? []).map(game => ({
+    id: game.id ?? '',
+    winner: game.winner ?? null,
+    year: game.year == null ? null : Number(game.year) || null,
+    white: { name: game.white?.name ?? 'White', rating: game.white?.rating ?? null },
+    black: { name: game.black?.name ?? 'Black', rating: game.black?.rating ?? null },
+  })).filter(game => game.id);
+  if (topCache.size > 150) {
+    const first = topCache.keys().next().value;
+    if (first !== undefined) topCache.delete(first);
+  }
+  topCache.set(key, games);
+  return games;
+}

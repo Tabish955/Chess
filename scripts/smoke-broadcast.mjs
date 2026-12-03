@@ -115,7 +115,7 @@ const pgn = `[Event "Example Invitational 2026"]
 [ECO "B00"]
 [Opening "King's Pawn Opening"]
 
-1. e4 { [%eval 0.3] [%clk 1:30:00] } 1... e5 { [%eval 0.18] [%clk 1:29:40] } 2. Nf3 { [%eval 0.35] [%clk 1:29:30] } 2... Nc6 { [%eval 0.35] [%clk 1:29:00] } *
+1. e4 { [%eval 0.3] [%clk 1:30:00] } 1... e5 { [%eval 0.18] [%clk 1:29:40] } 2. Nf3 { [%eval 0.9] [%clk 1:29:30] } { Mistake. Bb5 was best. } 2... Nc6 { [%eval 0.35] [%clk 1:29:00] } *
 
 [Event "Example Invitational 2026"]
 [Site "https://lichess.org/broadcast/example-invitational-2026/round-3/${liveRoundId}/${finishedGameId}"]
@@ -156,6 +156,23 @@ page.on('request', request => {
     request.respond({ status: 200, contentType: 'application/x-chess-pgn', headers: { 'Access-Control-Allow-Origin': '*' }, body: pgn });
     return;
   }
+  if (/^https:\/\/explorer\.lichess\.ovh\/masters\?/.test(url)) {
+    const masters = {
+      opening: { eco: 'B00', name: "King's Pawn Opening" },
+      white: 1200, draws: 400, black: 900,
+      moves: [
+        { uci: 'e2e4', san: 'e4', white: 620, draws: 210, black: 480, games: 1310 },
+        { uci: 'd2d4', san: 'd4', white: 540, draws: 170, black: 390, games: 1100 },
+        { uci: 'g1f3', san: 'Nf3', white: 310, draws: 96, black: 210, games: 616 },
+      ],
+      topGames: [
+        { uci: 'e2e4', id: 'topgame1a', winner: 'white', year: 2024, white: { name: 'Nepomniachtchi, Ian', rating: 2758 }, black: { name: 'Praggnanandhaa, R', rating: 2747 } },
+        { uci: 'e2e4', id: 'topgame2b', winner: 'draw', year: 2023, white: { name: 'Sindarov, Javokhir', rating: 2782 }, black: { name: 'Gukesh, D', rating: 2710 } },
+      ],
+    };
+    request.respond({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(masters) });
+    return;
+  }
   if (/lichess\.(org|ovh)/.test(url)) {
     request.respond({ status: 404, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{}' });
     return;
@@ -187,7 +204,7 @@ await page.$eval('#broadcasts-search', el => { el.value = ''; el.dispatchEvent(n
 // Open the live round and inspect the boards
 await page.click('.broadcast-card.phase-live');
 await page.waitForSelector('.game-card', { timeout: 5000 });
-const gameCount = await page.$$eval('.game-card', cards => cards.length);
+const gameCount = await page.$$eval('#games-grid .game-card', cards => cards.length);
 check('round renders all boards', gameCount === 2, `games=${gameCount}`);
 const clock = await page.$eval('.player-clock[data-color="w"]', el => el.textContent ?? '');
 check('clocks render from metadata', /^\d{2}:\d{2}:\d{2}$/.test(clock) && clock !== '--:--:--', clock);
@@ -205,16 +222,65 @@ check('think time renders on the live board', thinkShown >= 1, `think chips=${th
 
 // Filter to live boards only, then back to all
 await page.click('[data-round-filter="live"]');
-const liveOnly = await page.$$eval('.game-card', cards => cards.length);
+const liveOnly = await page.$$eval('#games-grid .game-card', cards => cards.length);
 check('live filter shows only ongoing boards', liveOnly === 1, `games=${liveOnly}`);
 const filterPressed = await page.$eval('[data-round-filter="live"]', el => el.getAttribute('aria-pressed'));
 check('live filter button is pressed', filterPressed === 'true', String(filterPressed));
 await page.click('[data-round-filter="finished"]');
-const finishedOnly = await page.$$eval('.game-card', cards => cards.length);
+const finishedOnly = await page.$$eval('#games-grid .game-card', cards => cards.length);
 check('finished filter shows only completed boards', finishedOnly === 1, `games=${finishedOnly}`);
 await page.click('[data-round-filter="all"]');
-const allCards = await page.$$eval('.game-card', cards => cards.length);
+const allCards = await page.$$eval('#games-grid .game-card', cards => cards.length);
 check('all filter restores every board', allCards === 2, `games=${allCards}`);
+
+// Clicking the card opens the in-arena spectate view
+await page.click(`[data-game-id="${liveGameId}"]`);
+await page.waitForSelector('#broadcasts-game-view:not([hidden])', { timeout: 5000 });
+const squareCount = await page.$$eval('#game-board .game-square', els => els.length);
+check('game view renders the board', squareCount === 64, `squares=${squareCount}`);
+const barNames = await page.$$eval('.game-player-bar', els => els.map(el => el.textContent ?? '').join('|'));
+check('game view renders both player bars', /Alpha/.test(barNames) && /Beta/.test(barNames), barNames);
+const bigClock = await page.$eval('.player-clock-big[data-color="w"]', el => el.textContent ?? '');
+check('game view clock is populated', /^\d{2}:\d{2}:\d{2}$/.test(bigClock) && bigClock !== '--:--:--', bigClock);
+const avatarCount = await page.$$eval('.player-avatar', els => els.length);
+check('game view renders player avatars', avatarCount === 2, `avatars=${avatarCount}`);
+const openingEco = await page.$eval('#game-view-opening-eco', el => el.textContent ?? '').catch(() => '');
+check('game view shows the opening ECO', /^(B00|A|B|C|D|E)\d{2}$/.test(openingEco), openingEco);
+await page.waitForFunction(() => document.querySelectorAll('.explorer-move-row').length >= 3, { timeout: 6000 }).catch(() => {});
+const moveRows = await page.$$eval('.explorer-move-row', els => els.length);
+check('masters moves render for the position', moveRows >= 3, `rows=${moveRows}`);
+const explorerGames = await page.$eval('#game-explorer-games', el => el.textContent ?? '').catch(() => '');
+check('masters game count renders', /masters games/.test(explorerGames), explorerGames);
+await page.waitForFunction(() => document.querySelectorAll('.top-game-row').length >= 2, { timeout: 6000 }).catch(() => {});
+const topGames = await page.$eval('#game-top-games', el => el.textContent ?? '').catch(() => '');
+check('top games render from the masters feed', /Nepomniachtchi/.test(topGames), topGames.slice(0, 120));
+const momentText = await page.$eval('#game-moments', el => el.textContent ?? '').catch(() => '');
+check('key moments surface feed annotations', /mistake/i.test(momentText), momentText.slice(0, 120));
+const evalChips = await page.$$eval('#game-moves .move-eval', els => els.length);
+check('move list shows per-move eval chips', evalChips >= 1, `chips=${evalChips}`);
+await page.waitForFunction(() => document.querySelectorAll('#game-engine-lines .engine-line-row').length >= 1, { timeout: 25000 }).catch(() => {});
+const engineLines = await page.$$eval('#game-engine-lines .engine-line-row', els => els.length);
+check('local engine produces lines in the game view', engineLines >= 1, `lines=${engineLines}`);
+const evalBig = await page.$eval('#game-eval-big', el => el.textContent ?? '').catch(() => '');
+check('big evaluation is populated', /^[+–-]?(M|\d)/.test(evalBig), evalBig);
+await page.click('#game-engine-toggle');
+const engineOffText = await page.$eval('#game-engine-lines', el => el.textContent ?? '');
+check('engine toggle switches the engine off', /off/i.test(engineOffText), engineOffText.slice(0, 80));
+await page.waitForFunction(() => true, { timeout: 100 });
+await page.click('#game-engine-toggle');
+const moveCells = await page.$$eval('#game-moves .move-cell', els => els.map(el => el.textContent ?? '').join('|'));
+check('move list contains the played moves', /e4/.test(moveCells) && /Nc6/.test(moveCells), moveCells.slice(0, 120));
+await page.click('#game-moves .move-cell[data-idx="0"]');
+const backToLiveVisible = await page.$eval('#game-back-to-live', el => !(el instanceof HTMLElement && el.hidden));
+check('seeking earlier reveals the back-to-live control', backToLiveVisible, 'hidden');
+await page.click('#game-back-to-live');
+const backToLiveHidden = await page.$eval('#game-back-to-live', el => el instanceof HTMLElement && el.hidden);
+check('back to live returns to the latest position', backToLiveHidden, 'visible');
+await page.click('#game-back-to-round');
+await page.waitForSelector('#games-grid .game-card:not(.skeleton) [data-action="analyse"]', { timeout: 5000 });
+await new Promise(r => setTimeout(r, 400));
+const roundCardsAgain = await page.$$eval('#games-grid .game-card', cards => cards.length);
+check('back to round restores the board grid', roundCardsAgain === 2, `games=${roundCardsAgain}`);
 
 // One click loads the game into the analysis board and leaves the arena
 await page.click(`[data-game-id="${liveGameId}"] [data-action="analyse"]`);

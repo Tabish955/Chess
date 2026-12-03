@@ -43,7 +43,7 @@ Density is the point: a 13–14px UI body, 12px mono, generous line height in th
 - **Move list**: numbered ledger with pill move tokens; the current token is filled with the accent.
 - **Buttons**: rounded rectangles; primary actions in the accent with dark ink text; secondary in panel-2 with hairline borders.
 - **Tabs** (engine / explorer / editor): quiet text tabs; the selected tab is an accent pill.
-- **Broadcasts button** (header): a quiet ghost button opens the full-screen broadcasts arena; inside it, searchable event cards, a round view with small boards, per-board evaluation gauges, ECO chips, think-time readouts, an All / Live / Finished filter, ticking clocks, status chips and one-click analysis actions keep the workbench register rather than becoming a marketing page.
+- **Broadcasts button** (header): a quiet ghost button opens the full-screen broadcasts arena; inside it, searchable event cards, a round view with small boards, per-board evaluation gauges, ECO chips, think-time readouts, an All / Live / Finished filter, ticking clocks, status chips and one-click analysis actions keep the workbench register rather than becoming a marketing page. Clicking any board opens the game view: a focused spectate layout (event rail, board with vertical eval bar and flip control, player bars with initials avatars, federation badges and ticking centisecond clocks, Stockfish panel with on/off toggle and principal variations, move list with per-move eval chips, key moments from feed annotations, evaluation sparkline with drag-to-seek, masters opening explorer with most-played moves and top games) reachable at `#broadcasts/game/{roundId}/{gameId}`.
 
 ## Layout
 

@@ -1,4 +1,12 @@
+import { Chess, makeUci } from 'chessops';
+import { parseFen, makeFen } from 'chessops/fen';
+import { parseSan } from 'chessops/san';
+import { parsePgn } from 'chessops/pgn';
 import { pieceSprite } from './sprite';
+import { Engine, whitePov, formatWhiteScore, type EngineSnapshot } from './engine';
+import { uciLineToSan } from './pv';
+import { openingForMoves } from './openings';
+import { queryExplorer, queryTopGames, type ExplorerData } from './explorer';
 
 export interface BroadcastBridge {
   openGame: (pgn: string, label: string, opts?: { silent?: boolean }) => void;
@@ -105,6 +113,20 @@ interface FollowState {
   lastFen: string;
   lastMove: string | null;
   active: boolean;
+}
+
+interface GameViewState {
+  roundId: string;
+  gameId: string;
+  moves: ParsedBroadcastMove[];
+  /** Index into moves; -1 is the position before the first move. */
+  viewIndex: number;
+  following: boolean;
+  flip: boolean;
+  engineOn: boolean;
+  explorerFen: string;
+  explorerAbort: AbortController | null;
+  topGamesAbort: AbortController | null;
 }
 
 const LIST_ENDPOINT = 'https://lichess.org/api/broadcast?nb=50';
@@ -297,6 +319,108 @@ function parseBroadcastPgnInfo(text: string, games: LiveBoardGame[]): Map<string
   return info;
 }
 
+
+interface ParsedBroadcastMove {
+  san: string;
+  uci: string;
+  fen: string;
+  evalCp: number | null;
+  evalText: string | null;
+  clockMs: number | null;
+  annotation: 'brilliant' | 'inaccuracy' | 'mistake' | 'blunder' | null;
+  note: string | null;
+}
+
+function parseClockStringToMs(raw?: string | null): number | null {
+  if (!raw) return null;
+  const parts = raw.trim().split(':').map(part => Number.parseFloat(part));
+  if (parts.some(part => !Number.isFinite(part))) return null;
+  if (parts.length === 3) return Math.round((parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000);
+  if (parts.length === 2) return Math.round((parts[0] * 60 + parts[1]) * 1000);
+  return Math.round(parts[0] * 1000);
+}
+
+/** Parse a single-game PGN section into a ply-indexed list with feed evaluations. */
+function parseBroadcastMoves(section: string): ParsedBroadcastMove[] {
+  const parsed = parsePgn(section);
+  if (!parsed.length) return [];
+  const setup = parseFen(START_FEN);
+  if (setup.isErr) return [];
+  const created = Chess.fromSetup(setup.value);
+  if (created.isErr) return [];
+  const position = created.value;
+  const moves: ParsedBroadcastMove[] = [];
+  let node = parsed[0].moves;
+  while (node?.children?.length) {
+    const child = node.children[0]; // broadcasts carry no variations; follow the mainline
+    const data = child.data;
+    const move = parseSan(position, data.san);
+    if (!move || !position.isLegal(move)) break;
+    position.play(move);
+    const comments = (data.comments ?? []).join(' ');
+    const evalMatch = comments.match(/\[%eval\s+([^\]\s]+)\]/);
+    const evalInfo = evalMatch ? evalTokenToInfo(evalMatch[1]) : null;
+    const clockMatch = comments.match(/\[%clk\s+([^\]\s]+)\]/);
+    const annotationMatch = comments.match(/\b(Brilliant|Inaccuracy|Mistake|Blunder)\b/i);
+    const noteText = comments.replace(/\[%[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+    moves.push({
+      san: data.san,
+      uci: makeUci(move),
+      fen: makeFen(position.toSetup()),
+      evalCp: evalInfo?.evalCp ?? null,
+      evalText: evalInfo?.evalText ?? null,
+      clockMs: parseClockStringToMs(clockMatch?.[1]),
+      annotation: annotationMatch ? (annotationMatch[1].toLowerCase() as ParsedBroadcastMove['annotation']) : null,
+      note: noteText || null,
+    });
+    node = child;
+  }
+  return moves;
+}
+
+function avatarHue(name: string): number {
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  return hash % 360;
+}
+
+function avatarInitials(name: string): string {
+  const words = name.replace(/,/g, ' ').split(/\s+/).map(word => word.trim()).filter(Boolean);
+  if (words.length === 0) return '?';
+  const first = words[0][0] ?? '?';
+  const last = words.length > 1 ? (words[words.length - 1][0] ?? '') : (words[0][1] ?? '');
+  return (first + last).toUpperCase();
+}
+
+// FIDE federation codes -> ISO 3166-1 alpha-2 (lowercase) as used by flagcdn.
+const FIDE_TO_ISO2: Record<string, string> = {
+  IND: 'in', PAK: 'pk', USA: 'us', CAN: 'ca', MEX: 'mx', BRA: 'br', ARG: 'ar', CHI: 'cl', URU: 'uy', PAR: 'py',
+  COL: 'co', PER: 'pe', ECU: 'ec', VEN: 've', CUB: 'cu', DOM: 'do', PUR: 'pr',
+  FRA: 'fr', GER: 'de', ITA: 'it', ESP: 'es', POR: 'pt', NED: 'nl', BEL: 'be', SUI: 'ch', AUT: 'at', POL: 'pl',
+  CZE: 'cz', SVK: 'sk', HUN: 'hu', ROU: 'ro', BUL: 'bg', CRO: 'hr', SRB: 'rs', SLO: 'si', GRE: 'gr', TUR: 'tr',
+  UKR: 'ua', RUS: 'ru', BLR: 'by', MDA: 'md', ALB: 'al', MKD: 'mk', MNE: 'me', BIH: 'ba', ISL: 'is', NOR: 'no',
+  SWE: 'se', DEN: 'dk', FIN: 'fi', EST: 'ee', LAT: 'lv', LTU: 'lt',
+  ENG: 'gb-eng', SCO: 'gb-sct', WAL: 'gb-wls', IRL: 'ie',
+  CHN: 'cn', JPN: 'jp', KOR: 'kr', TPE: 'tw', HKG: 'hk', SGP: 'sg', MAS: 'my', PHI: 'ph', IDN: 'id', THA: 'th',
+  VIE: 'vn', AUS: 'au', NZL: 'nz',
+  KAZ: 'kz', UZB: 'uz', KGZ: 'kg', TJK: 'tj', TKM: 'tm', AZE: 'az', ARM: 'am', GEO: 'ge', IRI: 'ir', ISR: 'il',
+  EGY: 'eg', ALG: 'dz', MAR: 'ma', TUN: 'tn', NGR: 'ng', RSA: 'za', KEN: 'ke', ETH: 'et', CIV: 'ci', SEN: 'sn',
+  GHA: 'gh', UGA: 'ug', TAN: 'tz', LBY: 'ly', SUD: 'sd',
+};
+
+function fedFlagHtml(fed?: string): string {
+  const code = normalizeSpace(fed).toUpperCase();
+  if (!code) return '';
+  const iso = FIDE_TO_ISO2[code];
+  if (!iso) return `<span class="player-fed" title="Federation ${escapeHtml(code)}">${escapeHtml(code)}</span>`;
+  return `<span class="player-fed flag-chip" title="${escapeHtml(code)}"><img src="https://flagcdn.com/w20/${iso}.png" alt="" width="18" height="13" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"><em>${escapeHtml(code)}</em></span>`;
+}
+
+function formatClockOfMs(ms: number | null): string {
+  if (ms === null) return '--:--:--';
+  return formatClock(ms);
+}
+
 function parseLastMove(value?: string): [string, string] | null {
   if (!value || value.length < 4) return null;
   const from = value.slice(0, 2);
@@ -431,6 +555,9 @@ class BroadcastsArena {
   private roundFilter: 'all' | 'live' | 'finished' = 'all';
   private pgnInfo = new Map<string, PgnGameInfo>();
   private pgnInfoFetchedAt = 0;
+  private gameView: GameViewState | null = null;
+  private gameEngine: Engine | null = null;
+  private roundPgnCache: { roundId: string; text: string; fetchedAt: number } | null = null;
   private query = '';
   private follow: FollowState | null = null;
   private lastFollowNoticeAt = 0;
@@ -475,6 +602,66 @@ class BroadcastsArena {
         this.renderEventList();
       });
     }
+    $('#game-back-to-round').addEventListener('click', () => {
+      const roundId = this.gameView?.roundId ?? this.currentRoundId;
+      if (roundId && window.location.hash !== `#broadcasts/round/${roundId}`) {
+        window.history.replaceState(null, '', `#broadcasts/round/${roundId}`);
+      }
+      this.showRoundShell();
+      if (roundId) void this.refreshRound(false);
+    });
+    $('#game-flip').addEventListener('click', () => this.flipGameBoard());
+    $('#game-copy-pgn').addEventListener('click', () => {
+      const gv = this.gameView;
+      if (gv) void this.copyGamePgn(gv.gameId);
+    });
+    $('#game-open-board').addEventListener('click', () => {
+      const gv = this.gameView;
+      if (gv) void this.loadGameToBoard(gv.gameId, { follow: !this.isFinishedGame(gv.gameId), silent: false });
+    });
+    $('#game-back-to-live').addEventListener('click', () => this.seekGame((this.gameView?.moves.length ?? 1) - 1));
+    $('#game-engine-toggle').addEventListener('change', event => {
+      const gv = this.gameView;
+      if (!gv) return;
+      gv.engineOn = (event.target as HTMLInputElement).checked;
+      this.syncGameEngine();
+    });
+    $('#game-board-switcher').addEventListener('click', event => {
+      const button = (event.target as HTMLElement).closest<HTMLElement>('[data-switch-game]');
+      const gameId = button?.dataset.switchGame;
+      if (gameId && this.currentRoundId) void this.openGameView(this.currentRoundId, gameId, true);
+    });
+    $('#game-moves').addEventListener('click', event => {
+      const cell = (event.target as HTMLElement).closest<HTMLElement>('[data-idx]');
+      if (!cell) return;
+      const idx = Number(cell.dataset.idx);
+      if (Number.isFinite(idx)) this.seekGame(idx);
+    });
+    $('#game-moments').addEventListener('click', event => {
+      const row = (event.target as HTMLElement).closest<HTMLElement>('[data-idx]');
+      if (!row) return;
+      const idx = Number(row.dataset.idx);
+      if (Number.isFinite(idx)) this.seekGame(idx);
+    });
+    const graph = $('#game-eval-graph') as HTMLCanvasElement;
+    const seekFromPointer = (clientX: number) => {
+      const gv = this.gameView;
+      if (!gv || gv.moves.length === 0) return;
+      const rect = graph.getBoundingClientRect();
+      const ratio = Math.min(0.999, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+      this.seekGame(Math.floor(ratio * gv.moves.length));
+    };
+    graph.addEventListener('mousedown', event => {
+      event.preventDefault();
+      seekFromPointer(event.clientX);
+      const move = (moveEvent: MouseEvent) => seekFromPointer(moveEvent.clientX);
+      const up = () => {
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', up);
+      };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    });
     for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-round-filter]'))) {
       button.addEventListener('click', () => {
         const next = (button.dataset.roundFilter ?? 'all') as typeof this.roundFilter;
@@ -497,6 +684,8 @@ class BroadcastsArena {
         void this.loadGameToBoard(gameId, { follow: this.isLiveGame(gameId), silent: false });
       } else if (target instanceof HTMLElement && target.closest('[data-action="copy-pgn"]')) {
         void this.copyGamePgn(gameId);
+      } else if (this.currentRoundId) {
+        void this.openGameView(this.currentRoundId, gameId, true);
       }
     });
     $('#round-load-first').addEventListener('click', () => {
@@ -506,7 +695,42 @@ class BroadcastsArena {
     $('#round-stop-follow').addEventListener('click', () => this.stopFollow(true));
     window.addEventListener('hashchange', () => this.routeFromHash());
     window.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || $('#broadcasts-screen').hidden) return;
+      if ($('#broadcasts-screen').hidden) return;
+      const gameVisible = !$('#broadcasts-game-view').hidden;
+      if (gameVisible && this.gameView) {
+        const target = event.target as HTMLElement | null;
+        if (target && /^(input|textarea|select)$/i.test(target.tagName)) {
+          if (event.key !== 'Escape') return;
+        }
+        const gv = this.gameView;
+        const last = gv.moves.length - 1;
+        switch (event.key) {
+          case 'ArrowLeft':
+            event.preventDefault();
+            this.seekGame(gv.viewIndex - 1);
+            return;
+          case 'ArrowRight':
+            event.preventDefault();
+            this.seekGame(gv.viewIndex + 1);
+            return;
+          case 'Home':
+            event.preventDefault();
+            this.seekGame(-1);
+            return;
+          case 'End':
+            event.preventDefault();
+            this.seekGame(last);
+            return;
+          case 'f':
+          case 'F':
+            event.preventDefault();
+            this.flipGameBoard();
+            return;
+          default:
+            break;
+        }
+      }
+      if (event.key !== 'Escape') return;
       event.preventDefault();
       this.closeScreen();
     });
@@ -527,6 +751,12 @@ class BroadcastsArena {
       this.openRound(roundMatch[1], false);
       return;
     }
+    const gameMatch = hash.match(/^#broadcasts\/game\/([A-Za-z0-9_-]{6,})\/([A-Za-z0-9_-]{4,})$/);
+    if (gameMatch) {
+      this.showScreen();
+      void this.openGameView(gameMatch[1], gameMatch[2], false);
+      return;
+    }
     if (!hash.startsWith('#broadcasts')) this.hideScreen();
   }
 
@@ -538,6 +768,7 @@ class BroadcastsArena {
   }
 
   private hideScreen(): void {
+    this.hideGameView();
     $('#broadcasts-screen').hidden = true;
     document.body.classList.remove('broadcasts-open');
     this.updatePolling();
@@ -546,6 +777,7 @@ class BroadcastsArena {
   }
 
   private closeScreen(): void {
+    this.hideGameView();
     if (window.location.hash.startsWith('#broadcasts')) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     }
@@ -553,6 +785,7 @@ class BroadcastsArena {
   }
 
   private showList(): void {
+    this.hideGameView();
     this.currentRoundId = null;
     this.currentTour = null;
     this.currentRound = null;
@@ -565,8 +798,26 @@ class BroadcastsArena {
   }
 
   private showRoundShell(): void {
+    this.hideGameView();
     $('#broadcasts-list-view').hidden = true;
     $('#broadcasts-round-view').hidden = false;
+    this.updatePolling();
+  }
+
+  private showGameShell(): void {
+    $('#broadcasts-list-view').hidden = true;
+    $('#broadcasts-round-view').hidden = true;
+    $('#broadcasts-game-view').hidden = false;
+  }
+
+  private hideGameView(): void {
+    $('#broadcasts-game-view').hidden = true;
+    if (this.gameEngine) this.gameEngine.setEnabled(false);
+    if (this.gameView) {
+      this.gameView.explorerAbort?.abort();
+      this.gameView.topGamesAbort?.abort();
+    }
+    this.gameView = null;
   }
 
   private async refreshList(force: boolean): Promise<void> {
@@ -733,6 +984,11 @@ class BroadcastsArena {
       this.renderGames();
       status.textContent = this.games.length ? `${this.games.length} boards · updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'No games are published for this round yet.';
       void this.maybeRefreshPgnInfo(false);
+      if (this.gameView) {
+        this.renderBoardSwitcher();
+        this.renderGamePlayerBars();
+        void this.refreshGamePgn(false);
+      }
       await this.maybeFollow();
       this.updatePolling();
     } catch (error) {
@@ -885,6 +1141,7 @@ class BroadcastsArena {
   }
 
   private tickClocks(): void {
+    this.tickGameClocks(Date.now());
     if ($('#broadcasts-screen').hidden || $('#broadcasts-round-view').hidden) return;
     const now = Date.now();
     for (const line of Array.from(document.querySelectorAll<HTMLElement>('.player-clock'))) {
@@ -911,7 +1168,7 @@ class BroadcastsArena {
     if (!force && now - this.pgnInfoFetchedAt < 30_000) return;
     this.pgnInfoFetchedAt = now;
     try {
-      const text = await this.fetchRoundPgn(roundId);
+      const text = await this.fetchRoundPgnCached(roundId, 8000);
       this.pgnInfo = parseBroadcastPgnInfo(text, this.games);
       if (this.currentRoundId === roundId) this.renderGames();
     } catch (error) {
@@ -922,7 +1179,15 @@ class BroadcastsArena {
   private async fetchRoundPgn(roundId: string): Promise<string> {
     const res = await fetch(ROUND_PGN(roundId), { headers: { Accept: 'application/x-chess-pgn' } });
     if (!res.ok) throw new Error(`PGN feed failed (${res.status})`);
-    return res.text();
+    const text = await res.text();
+    this.roundPgnCache = { roundId, text, fetchedAt: Date.now() };
+    return text;
+  }
+
+  private async fetchRoundPgnCached(roundId: string, maxAgeMs: number): Promise<string> {
+    const cache = this.roundPgnCache;
+    if (cache && cache.roundId === roundId && Date.now() - cache.fetchedAt < maxAgeMs) return cache.text;
+    return this.fetchRoundPgn(roundId);
   }
 
   private async loadGameToBoard(gameId: string, options: { follow: boolean; silent: boolean }): Promise<boolean> {
@@ -1009,9 +1274,621 @@ class BroadcastsArena {
     this.updatePolling();
   }
 
+  private gameViewGame(): LiveBoardGame | undefined {
+    const gv = this.gameView;
+    return gv ? this.games.find(game => game.id === gv.gameId) : undefined;
+  }
+
+  private isFinishedGame(gameId: string): boolean {
+    const game = this.games.find(candidate => candidate.id === gameId);
+    return !!game?.finished;
+  }
+
+  private gameViewFen(): string {
+    const gv = this.gameView;
+    if (!gv) return START_FEN;
+    if (gv.viewIndex < 0) return START_FEN;
+    return gv.moves[gv.viewIndex]?.fen ?? START_FEN;
+  }
+
+  private async openGameView(roundId: string, gameId: string, pushHash: boolean): Promise<void> {
+    this.showScreen();
+    // Bootstrap the round if we arrived via a deep link on a cold start.
+    if (this.currentRoundId !== roundId) {
+      this.currentRoundId = roundId;
+      this.currentTour = null;
+      this.currentRound = null;
+      this.games = [];
+      this.pgnInfo = new Map();
+      this.pgnInfoFetchedAt = 0;
+      await this.refreshRound(true);
+    }
+    const game = this.games.find(candidate => candidate.id === gameId);
+    if (!game) {
+      this.bridge.notify('That board is not part of this round.');
+      this.showRoundShell();
+      return;
+    }
+    const keepEngine = this.gameView?.engineOn ?? true;
+    this.gameView = {
+      roundId,
+      gameId,
+      moves: [],
+      viewIndex: -1,
+      following: true,
+      flip: false,
+      engineOn: keepEngine,
+      explorerFen: '',
+      explorerAbort: null,
+      topGamesAbort: null,
+    };
+    if (pushHash) {
+      const next = `#broadcasts/game/${roundId}/${gameId}`;
+      if (window.location.hash !== next) window.history.replaceState(null, '', next);
+    }
+    this.showGameShell();
+    $('#game-crumb-label').textContent = `Board ${game.boardNumber} · ${game.white.name} vs ${game.black.name}`;
+    $('#game-board-chip').textContent = `Board ${game.boardNumber}`;
+    $('#game-event-name').textContent = this.currentTour?.name ?? 'Broadcast';
+    $('#game-live-pill').hidden = game.finished;
+    const toggle = $('#game-engine-toggle') as HTMLInputElement;
+    toggle.checked = keepEngine;
+    this.renderGamePlayerBars();
+    this.renderBoardSwitcher();
+    await this.refreshGamePgn(true);
+    this.updatePolling();
+  }
+
+  private async refreshGamePgn(force: boolean): Promise<void> {
+    const gv = this.gameView;
+    if (!gv) return;
+    const game = this.gameViewGame();
+    if (!game) return;
+    let section: string;
+    try {
+      const text = await this.fetchRoundPgnCached(gv.roundId, force ? 0 : 8000);
+      section = selectedPgnSection(text, game);
+    } catch (error) {
+      if (force) {
+        console.warn('game PGN unavailable', error);
+        this.bridge.notify('Could not load that game from the feed.');
+      }
+      return;
+    }
+    if (this.gameView !== gv) return; // user navigated away while fetching
+    const moves = parseBroadcastMoves(section);
+    const wasFollowing = gv.following;
+    gv.moves = moves;
+    if (wasFollowing || gv.viewIndex >= moves.length) gv.viewIndex = moves.length - 1;
+    $('#game-event-name').textContent = pgnHeader(section, 'BroadcastName') ?? this.currentTour?.name ?? 'Broadcast';
+    const bits = [normalizeSpace(this.currentTour?.info?.location), normalizeSpace(this.currentTour?.info?.tc), normalizeSpace(this.currentTour?.info?.format)]
+      .filter(Boolean);
+    $('#game-event-meta').textContent = bits.join(' · ');
+    this.renderGameFacts(section, moves.length);
+    this.renderGamePlayerBars();
+    this.renderBoardSwitcher();
+    this.renderGameBoard();
+    this.renderGameMoves();
+    this.renderGameGraph();
+    this.renderMoments();
+    this.tickGameClocks(Date.now());
+    this.refreshBackToLive();
+    void this.refreshExplorer();
+    this.syncGameEngine();
+  }
+
+  private renderGameFacts(section: string, plyCount: number): void {
+    const factsEl = $('#game-facts');
+    const round = pgnHeader(section, 'Round') ?? '—';
+    const startedRaw = pgnHeader(section, 'UTCTime');
+    const dateRaw = pgnHeader(section, 'UTCDate');
+    const started = startedRaw ? `${startedRaw} UTC` : formatDayTime(this.currentRound?.startsAt);
+    const tc = normalizeSpace(this.currentTour?.info?.tc) || '—';
+    const eco = pgnHeader(section, 'ECO') ?? '—';
+    const facts: Array<[string, string]> = [
+      ['Round', round],
+      ['Started', dateRaw ? `${dateRaw} · ${started}` : started],
+      ['Time control', tc],
+      ['Moves', String(Math.ceil(plyCount / 2))],
+    ];
+    $('#game-start-time').textContent = dateRaw ? `${dateRaw} ${startedRaw ?? ''}`.trim() : '';
+    factsEl.innerHTML = facts.map(([label, value]) => `<li><span class="fact-label">${escapeHtml(label)}</span><span class="fact-value" title="${escapeHtml(value)}">${escapeHtml(value)}</span></li>`).join('');
+    void eco;
+  }
+
+  private renderBoardSwitcher(): void {
+    const container = $('#game-board-switcher');
+    const currentId = this.gameView?.gameId;
+    container.innerHTML = this.games.map(game => {
+      const active = game.id === currentId;
+      const status = game.finished ? (game.status || '½–½') : `M${game.fullmove}`;
+      const white = `${game.white.title ? `${game.white.title} ` : ''}${game.white.name}`;
+      const black = `${game.black.title ? `${game.black.title} ` : ''}${game.black.name}`;
+      return `<button type="button" class="board-switch-row${active ? ' is-active' : ''}" data-switch-game="${escapeHtml(game.id)}" aria-pressed="${active}">
+        <span class="board-switch-num">${game.boardNumber}</span>
+        <span class="board-switch-names"><span class="board-switch-name">${escapeHtml(white)}</span><span class="board-switch-name">${escapeHtml(black)}</span></span>
+        <span class="board-switch-status">${escapeHtml(status)}</span>
+        <span class="board-switch-dot${game.finished ? '' : ' live'}" aria-hidden="true"></span>
+      </button>`;
+    }).join('');
+  }
+
+  private playerBarHtml(game: LiveBoardGame, color: 'w' | 'b'): string {
+    const player = color === 'w' ? game.white : game.black;
+    const initials = avatarInitials(player.name);
+    const hue = avatarHue(player.name);
+    const title = normalizeSpace(player.title);
+    const rating = typeof player.rating === 'number' ? String(player.rating) : 'unrated';
+    const active = !game.finished && game.turn === color;
+    return `
+      <span class="player-color-dot ${color === 'w' ? 'white' : 'black'}" aria-hidden="true"></span>
+      <span class="player-avatar" style="background: linear-gradient(135deg, hsl(${hue} 42% 40%), hsl(${(hue + 40) % 360} 45% 24%))">${escapeHtml(initials)}${title ? `<span class="avatar-title">${escapeHtml(title)}</span>` : ''}</span>
+      <span class="player-who">
+        <span class="player-name-row">${title ? `<span class="player-title-inline">${escapeHtml(title)}</span>` : ''}<span class="player-name-big" title="${escapeHtml(player.name)}">${escapeHtml(player.name)}</span>${fedFlagHtml(player.fed)}</span>
+        <span class="player-rating-big">${escapeHtml(rating)}</span>
+      </span>
+      <span class="player-clock-big${active ? ' is-active' : ''}" data-color="${color}">--:--:--</span>`;
+  }
+
+  private renderGamePlayerBars(): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    const game = this.gameViewGame();
+    if (!game) return;
+    const flip = gv.flip;
+    const topColor: 'w' | 'b' = flip ? 'w' : 'b';
+    const bottomColor: 'w' | 'b' = flip ? 'b' : 'w';
+    const top = $('#game-bar-top');
+    const bottom = $('#game-bar-bottom');
+    top.innerHTML = this.playerBarHtml(game, topColor);
+    bottom.innerHTML = this.playerBarHtml(game, bottomColor);
+    top.classList.toggle('is-turn', !game.finished && game.turn === topColor);
+    bottom.classList.toggle('is-turn', !game.finished && game.turn === bottomColor);
+  }
+
+  private pgnClockAt(moves: ParsedBroadcastMove[], viewIndex: number, color: 'w' | 'b'): number | null {
+    for (let i = Math.min(viewIndex, moves.length - 1); i >= 0; i -= 1) {
+      const isWhite = i % 2 === 0;
+      if ((color === 'w') === isWhite && moves[i].clockMs !== null) return moves[i].clockMs;
+    }
+    return null;
+  }
+
+  private gameClockText(game: LiveBoardGame, color: 'w' | 'b', now: number): string {
+    const gv = this.gameView;
+    if (!gv) return '--:--:--';
+    const atLatest = gv.viewIndex >= gv.moves.length - 1;
+    if (atLatest) return this.clockText(game, color, now);
+    return formatClockOfMs(this.pgnClockAt(gv.moves, gv.viewIndex, color));
+  }
+
+  private tickGameClocks(now: number): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    if ($('#broadcasts-screen').hidden || $('#broadcasts-game-view').hidden) return;
+    const game = this.gameViewGame();
+    if (!game) return;
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('.player-clock-big'))) {
+      const color = el.dataset.color === 'b' ? 'b' : 'w';
+      const atLatest = gv.viewIndex >= gv.moves.length - 1;
+      el.textContent = this.gameClockText(game, color, now);
+      const ms = atLatest
+        ? (color === 'w' ? game.clockBase?.whiteMs : game.clockBase?.blackMs) ?? null
+        : this.pgnClockAt(gv.moves, gv.viewIndex, color);
+      const isActive = !game.finished && game.turn === color && atLatest;
+      el.classList.toggle('is-active', isActive);
+      el.classList.toggle('is-low', typeof ms === 'number' && ms <= 20_000 && !game.finished && atLatest);
+    }
+  }
+
+  private renderGameBoard(): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    const board = $('#game-board');
+    const fen = this.gameViewFen();
+    const squares = fenSquares(fen);
+    const last = gv.viewIndex >= 0 ? gv.moves[gv.viewIndex] : null;
+    const lastSquares = last ? [last.uci.slice(0, 2), last.uci.slice(2, 4)] : [];
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const flip = gv.flip;
+    let html = '';
+    for (let displayRank = 0; displayRank < 8; displayRank += 1) {
+      const boardRank = flip ? displayRank : 7 - displayRank;
+      const fenRank = 7 - boardRank;
+      for (let displayFile = 0; displayFile < 8; displayFile += 1) {
+        const file = flip ? 7 - displayFile : displayFile;
+        const squareName = `${files[file]}${boardRank + 1}`;
+        const index = fenRank * 8 + file;
+        const cell = squares[index];
+        const isLast = lastSquares.includes(squareName);
+        const classes = ['game-square', squareColor(file, boardRank), isLast ? 'is-last' : ''].filter(Boolean).join(' ');
+        const piece = cell.piece ? pieceSprite(cell.piece.role, cell.piece.color, 96).outerHTML : '';
+        html += `<div class="${classes}" data-square="${squareName}">${piece}</div>`;
+      }
+    }
+    board.innerHTML = html;
+    board.setAttribute('aria-label', gv.viewIndex >= 0 ? `Position after ${gv.moves[gv.viewIndex]?.san ?? 'move'}` : 'Starting position');
+  }
+
+  private renderGameMoves(): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    const container = $('#game-moves');
+    const moves = gv.moves;
+    const cell = (index: number): string => {
+      const move = moves[index];
+      const current = index === gv.viewIndex;
+      const chip = move.annotation
+        ? `<span class="move-eval ${move.annotation}">${escapeHtml(move.evalText ?? move.annotation)}</span>`
+        : move.evalText && Math.abs(move.evalCp ?? 0) >= 150
+          ? `<span class="move-eval small">${escapeHtml(move.evalText)}</span>`
+          : '';
+      return `<button type="button" class="move-cell${current ? ' is-current' : ''}" data-idx="${index}" role="option" aria-selected="${current}"><span class="move-san">${escapeHtml(move.san)}</span>${chip}</button>`;
+    };
+    const rows: string[] = [];
+    for (let i = 0; i < moves.length; i += 2) {
+      rows.push(`<span class="move-number">${Math.floor(i / 2) + 1}</span>${cell(i)}${i + 1 < moves.length ? cell(i + 1) : '<span></span>'}`);
+    }
+    container.innerHTML = rows.join('') || '<div class="engine-placeholder">Waiting for the first moves…</div>';
+    container.querySelector('.is-current')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  private seekGame(index: number): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    const last = gv.moves.length - 1;
+    const clamped = Math.max(-1, Math.min(last, index));
+    gv.viewIndex = clamped;
+    gv.following = clamped === last;
+    this.renderGameBoard();
+    this.renderGameMoves();
+    this.renderGameGraph();
+    this.renderGamePlayerBars();
+    this.tickGameClocks(Date.now());
+    this.refreshBackToLive();
+    void this.refreshExplorer();
+    this.syncGameEngine();
+  }
+
+  private refreshBackToLive(): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    const atLatest = gv.viewIndex >= gv.moves.length - 1;
+    $('#game-back-to-live').hidden = atLatest;
+  }
+
+  private flipGameBoard(): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    gv.flip = !gv.flip;
+    this.renderGamePlayerBars();
+    this.renderGameBoard();
+    this.tickGameClocks(Date.now());
+  }
+
+  private renderGameGraph(): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    const canvas = $('#game-eval-graph') as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(120, Math.floor(canvas.clientWidth || 600));
+    const height = 56;
+    if (canvas.width !== Math.floor(width * dpr)) {
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    // zero line
+    ctx.strokeStyle = 'rgba(216, 212, 200, 0.22)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, height / 2);
+    ctx.lineTo(width, height / 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const moves = gv.moves;
+    const points = moves.map((move, index) => ({ index, cp: move.evalCp })).filter(point => point.cp !== null);
+    if (points.length >= 2) {
+      const xFor = (index: number) => ((index + 0.5) / moves.length) * width;
+      const yFor = (cp: number) => height / 2 - (Math.max(-800, Math.min(800, cp)) / 800) * (height / 2 - 6);
+      // area fill between the curve and the zero line, split by sign at crossings
+      const fill = new Path2D();
+      fill.moveTo(xFor(points[0].index), height / 2);
+      for (const point of points) fill.lineTo(xFor(point.index), yFor(point.cp as number));
+      fill.lineTo(xFor(points[points.length - 1].index), height / 2);
+      fill.closePath();
+      ctx.fillStyle = 'rgba(129, 182, 76, 0.16)';
+      ctx.fill(fill);
+      ctx.strokeStyle = '#b5e08a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      points.forEach((point, i) => {
+        const x = xFor(point.index);
+        const y = yFor(point.cp as number);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+    // current-position marker
+    if (gv.viewIndex >= 0 && moves.length > 0) {
+      const x = ((gv.viewIndex + 0.5) / moves.length) * width;
+      ctx.strokeStyle = 'rgba(245, 243, 236, 0.85)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x, 2);
+      ctx.lineTo(x, height - 2);
+      ctx.stroke();
+    }
+  }
+
+  private renderMoments(): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    const container = $('#game-moments');
+    const moments = gv.moves
+      .map((move, index) => ({ move, index }))
+      .filter(({ move }) => !!move.annotation);
+    if (!moments.length) {
+      container.innerHTML = '<div class="engine-placeholder">No annotated inaccuracies yet — the feed flags them as they happen.</div>';
+      return;
+    }
+    container.innerHTML = moments.map(({ move, index }) => {
+      const fullmove = Math.floor(index / 2) + 1;
+      const ply = index % 2 === 0 ? `${fullmove}.` : `${fullmove}…`;
+      const note = move.note ? move.note.replace(/^(Inaccuracy|Mistake|Blunder|Brilliant)\.\s*/i, '') : '';
+      const text = note ? `${move.san} · ${note.length > 72 ? `${note.slice(0, 72)}…` : note}` : move.san;
+      return `<button type="button" class="moment-row" data-idx="${index}"><span class="moment-ply">${escapeHtml(ply)}</span><span class="moment-kind ${move.annotation}">${escapeHtml(move.annotation ?? '')}</span><span class="moment-text" title="${escapeHtml(note || (move.annotation ?? ''))}">${escapeHtml(text)}</span></button>`;
+    }).join('');
+  }
+
+  private async refreshExplorer(): Promise<void> {
+    const gv = this.gameView;
+    if (!gv) return;
+    const fen = this.gameViewFen();
+    const ecoEl = $('#game-view-opening-eco');
+    const nameEl = $('#game-view-opening-name');
+    const ucis = gv.moves.slice(0, gv.viewIndex + 1).map(move => move.uci);
+    let local: { eco: string; name: string } | null = null;
+    try {
+      local = openingForMoves(ucis);
+    } catch (error) {
+      console.warn('opening lookup failed', error);
+    }
+    if (local) {
+      ecoEl.textContent = local.eco;
+      nameEl.textContent = local.name;
+      nameEl.title = `${local.eco} · ${local.name}`;
+    } else {
+      ecoEl.textContent = '–';
+      nameEl.textContent = 'Off the book';
+      nameEl.title = 'No named opening position';
+    }
+    if (fen === gv.explorerFen) return;
+    gv.explorerFen = fen;
+    gv.explorerAbort?.abort();
+    const abort = new AbortController();
+    gv.explorerAbort = abort;
+    const movesEl = $('#game-explorer-moves');
+    const sigmaEl = $('#game-explorer-sigma');
+    const gamesEl = $('#game-explorer-games');
+    const topEl = $('#game-top-games');
+    movesEl.innerHTML = '<div class="engine-placeholder">Loading masters…</div>';
+    sigmaEl.textContent = '';
+    gamesEl.textContent = '';
+    try {
+      const data = await queryExplorer('masters', fen, { ratings: [], speeds: [] }, { name: '', color: 'both' }, abort.signal);
+      if (abort.signal.aborted || this.gameView !== gv) return;
+      if (data.opening) {
+        ecoEl.textContent = data.opening.eco || ecoEl.textContent;
+        nameEl.textContent = data.opening.name;
+        nameEl.title = data.opening.name;
+      }
+      this.renderExplorerMoves(data, movesEl, sigmaEl, gamesEl);
+      void this.refreshTopGames(gv, fen, topEl);
+    } catch {
+      if (abort.signal.aborted || this.gameView !== gv) return;
+      movesEl.innerHTML = '<div class="engine-placeholder">Masters database is unavailable right now.</div>';
+      gamesEl.textContent = '';
+      sigmaEl.textContent = '';
+      topEl.innerHTML = '';
+    }
+  }
+
+  private renderExplorerMoves(data: ExplorerData, movesEl: HTMLElement, sigmaEl: HTMLElement, gamesEl: HTMLElement): void {
+    const moves = data.moves.filter(move => move.total > 0).slice(0, 5);
+    const total = data.moves.reduce((sum, move) => sum + move.total, 0);
+    gamesEl.textContent = total > 0 ? `${total.toLocaleString()} masters games` : 'No masters games';
+    if (!moves.length) {
+      movesEl.innerHTML = '<div class="engine-placeholder">Off the masters radar from here.</div>';
+      sigmaEl.textContent = '';
+      return;
+    }
+    const sumWhite = data.moves.reduce((sum, move) => sum + move.white, 0);
+    const sumDraws = data.moves.reduce((sum, move) => sum + move.draws, 0);
+    const sumBlack = data.moves.reduce((sum, move) => sum + move.black, 0);
+    const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
+    movesEl.innerHTML = moves.map(move => {
+      const w = pct(move.white, move.total);
+      const d = pct(move.draws, move.total);
+      const b = Math.max(0, 100 - w - d);
+      return `<div class="explorer-move-row">
+        <span class="explorer-move-san">${escapeHtml(move.san)}</span>
+        <div class="wdl-bar" role="img" aria-label="White ${w}%, draw ${d}%, black ${b}%">
+          <span class="wdl-white" style="width:${w}%"></span><span class="wdl-draw" style="width:${d}%"></span><span class="wdl-black" style="width:${b}%"></span>
+          <span class="wdl-pct"><span>${w}%</span><span>${b}%</span></span>
+        </div>
+        <span class="explorer-move-games">${move.total.toLocaleString()}</span>
+      </div>`;
+    }).join('');
+    sigmaEl.innerHTML = `<span>Σ</span><span>${total.toLocaleString()} games</span><span>·</span><span>${pct(sumWhite, total)}% white</span><span>·</span><span>${pct(sumDraws, total)}% draw</span><span>·</span><span>${pct(sumBlack, total)}% black</span>`;
+  }
+
+  private async refreshTopGames(gv: GameViewState, fen: string, topEl: HTMLElement): Promise<void> {
+    gv.topGamesAbort?.abort();
+    const abort = new AbortController();
+    gv.topGamesAbort = abort;
+    topEl.innerHTML = '<div class="engine-placeholder">Loading top games…</div>';
+    try {
+      const games = await queryTopGames(fen, abort.signal);
+      if (abort.signal.aborted || this.gameView !== gv) return;
+      if (!games.length) {
+        topEl.innerHTML = '<div class="engine-placeholder">No annotated masters games for this position.</div>';
+        return;
+      }
+      topEl.innerHTML = games.slice(0, 5).map(game => {
+        const result = game.winner === 'white' ? '1-0' : game.winner === 'black' ? '0-1' : game.winner === 'draw' ? '½–½' : '*';
+        const whiteRating = game.white.rating ?? '—';
+        const blackRating = game.black.rating ?? '—';
+        return `<a class="top-game-row" href="https://lichess.org/${escapeHtml(game.id)}" target="_blank" rel="noopener noreferrer" title="View on lichess.org">
+          <span class="top-game-names"><b>${escapeHtml(game.white.name)}</b> ${escapeHtml(String(whiteRating))} vs <b>${escapeHtml(game.black.name)}</b> ${escapeHtml(String(blackRating))}</span>
+          <span class="top-game-year">${game.year ?? ''}</span>
+          <span class="top-game-result">${result}</span>
+        </a>`;
+      }).join('');
+    } catch {
+      if (abort.signal.aborted || this.gameView !== gv) return;
+      topEl.innerHTML = '<div class="engine-placeholder">Top games unavailable.</div>';
+    }
+  }
+
+  private subscribeGameEngine(): void {
+    if (this.gameEngine) return;
+    const created = new Engine();
+    created.setDepthCap(14);
+    created.setMultiPV(3);
+    created.onUpdate(snapshot => this.renderGameEngine(snapshot));
+    this.gameEngine = created;
+  }
+
+  private fenKeyOf(fen: string): string {
+    return fen.split(/\s+/).slice(0, 4).join(' ');
+  }
+
+  private syncGameEngine(): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    this.subscribeGameEngine();
+    const fen = this.gameViewFen();
+    if (gv.engineOn) {
+      this.gameEngine!.setEnabled(true);
+      this.gameEngine!.analyze(fen);
+    } else {
+      this.gameEngine!.setEnabled(false);
+      this.renderGameEngineIdle();
+    }
+  }
+
+  private feedEvalForCurrentMove(): { cp: number; text: string } | null {
+    const gv = this.gameView;
+    if (!gv || gv.viewIndex < 0) return null;
+    const move = gv.moves[gv.viewIndex];
+    if (!move || move.evalCp === null || !move.evalText) return null;
+    return { cp: move.evalCp, text: move.evalText };
+  }
+
+  private renderGameEngineIdle(): void {
+    const feed = this.feedEvalForCurrentMove();
+    const big = $('#game-eval-big');
+    big.textContent = feed ? feed.text : '–';
+    big.classList.remove('positive', 'negative');
+    $('#game-eval-depth').textContent = 'engine off';
+    $('#game-engine-sub').textContent = 'toggle to analyze';
+    const feedEl = $('#game-feed-eval') as HTMLElement;
+    if (feed) {
+      feedEl.hidden = false;
+      feedEl.textContent = `feed ${feed.text}`;
+      feedEl.title = 'Evaluation published in the broadcast feed';
+    } else {
+      feedEl.hidden = true;
+    }
+    $('#game-engine-lines').innerHTML = '<div class="engine-placeholder">Engine is off — flip the switch to analyze this position.</div>';
+    this.renderGameEvalBar(feed ? feed.cp : null, feed ? feed.text : '–');
+  }
+
+  private renderGameEngine(snapshot: EngineSnapshot): void {
+    const gv = this.gameView;
+    if (!gv) return;
+    if (!gv.engineOn) {
+      this.renderGameEngineIdle();
+      return;
+    }
+    const fen = this.gameViewFen();
+    if (snapshot.fen && this.fenKeyOf(snapshot.fen) !== this.fenKeyOf(fen)) return; // stale for a position we seeked away from
+    const feed = this.feedEvalForCurrentMove();
+    const feedEl = $('#game-feed-eval') as HTMLElement;
+    if (feed) {
+      feedEl.hidden = false;
+      feedEl.textContent = `feed ${feed.text}`;
+      feedEl.title = 'Evaluation published in the broadcast feed';
+    } else {
+      feedEl.hidden = true;
+    }
+    const lines = snapshot.lines ?? [];
+    const top = lines[0];
+    const big = $('#game-eval-big');
+    if (top) {
+      const whiteCp = whitePov(top.scoreType, top.score, snapshot.fen ?? fen);
+      big.textContent = formatWhiteScore(top.scoreType, top.score, snapshot.fen ?? fen);
+      big.classList.toggle('positive', whiteCp > 10);
+      big.classList.toggle('negative', whiteCp < -10);
+      $('#game-eval-depth').textContent = `depth ${top.depth}`;
+      this.renderGameEvalBar(whiteCp, big.textContent ?? '–');
+    } else {
+      big.textContent = '…';
+      big.classList.remove('positive', 'negative');
+      $('#game-eval-depth').textContent = snapshot.searching ? 'analyzing…' : 'depth –';
+      this.renderGameEvalBar(feed ? feed.cp : null, feed ? feed.text : '–');
+    }
+    $('#game-engine-sub').textContent = 'runs in this tab · depth 14 cap';
+    const linesEl = $('#game-engine-lines');
+    if (!lines.length) {
+      linesEl.innerHTML = snapshot.searching
+        ? '<div class="engine-placeholder">Analyzing this position…</div>'
+        : '<div class="engine-placeholder">Waiting for the engine…</div>';
+      return;
+    }
+    linesEl.innerHTML = lines.slice(0, 3).map(line => {
+      const fenForLine = snapshot.fen ?? fen;
+      const cp = whitePov(line.scoreType, line.score, fenForLine);
+      const scoreText = formatWhiteScore(line.scoreType, line.score, fenForLine);
+      const pvSan = uciLineToSan(fenForLine, line.pv, 10).join(' ');
+      const cls = cp > 10 ? 'positive' : cp < -10 ? 'negative' : '';
+      return `<div class="engine-line-row"><span class="engine-line-score ${cls}">${escapeHtml(scoreText)}</span><span class="engine-line-pv" title="${escapeHtml(pvSan)}">${escapeHtml(pvSan)}</span></div>`;
+    }).join('');
+  }
+
+  private renderGameEvalBar(whiteCp: number | null, text: string): void {
+    const bar = $('#game-evalbar');
+    const fill = $('#game-evalbar-fill');
+    const black = $('#game-evalbar-black');
+    const score = $('#game-evalbar-score');
+    if (whiteCp === null) {
+      bar.classList.add('is-unknown');
+      bar.classList.remove('negative-score');
+      fill.style.height = '50%';
+      black.style.height = '50%';
+      score.textContent = '–';
+      bar.setAttribute('aria-valuenow', '50');
+      return;
+    }
+    const pct = scoreWinPercent(whiteCp);
+    bar.classList.remove('is-unknown');
+    bar.classList.toggle('negative-score', whiteCp < 0);
+    fill.style.height = `${pct}%`;
+    black.style.height = `${100 - pct}%`;
+    score.textContent = text;
+    bar.setAttribute('aria-valuenow', String(Math.round(pct)));
+    bar.title = `Evaluation ${text} (White's perspective)`;
+  }
+
   private updatePolling(): void {
     const roundViewOpen = !$('#broadcasts-screen').hidden && !$('#broadcasts-round-view').hidden;
-    const wantRoundPoll = roundViewOpen || this.follow?.active;
+    const gameViewOpen = !$('#broadcasts-screen').hidden && !$('#broadcasts-game-view').hidden;
+    const wantRoundPoll = roundViewOpen || gameViewOpen || this.follow?.active;
     if (wantRoundPoll) {
       if (this.roundTimer === null) {
         this.roundTimer = window.setInterval(() => void this.refreshRound(false), 8000);
