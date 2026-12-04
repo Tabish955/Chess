@@ -1,7 +1,0 @@
-node_modules/
-dist/
-*.local
-
-# local QA artifacts
-scripts/shots/
-scripts/lighthouse.json
